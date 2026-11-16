@@ -1,0 +1,349 @@
+resource requirements
+
+lets say we have 3 node kubernetes cluster
+each node have a set of cpu and memory resources available
+
+every pod requires a set of resources to run 
+for ex: pod1 requires 2cpus and 1 memory unit 
+now whenever a pod is places on a node, it consumes the resource available on that node
+
+it is the kubernetes scheduler, that decides which node a pod goes
+
+the scheduler takes into considreation, the amount of resources required by a pod and thos resources avaialable on the nodes, it identifies best node to place a pod on
+
+if nodes have no sufficient resources avaialable, the scheduler avoids placing the pods on those nodes, instead it places the pod on one where sufficient resources are available
+
+if no sufficient resources avaialable in any of the nodes, it holds scheduling the pod and pod will be in pending state
+ reason: insufficient CPU/memory
+
+you can specify amount of cpu and memory required for a pod when creating one 
+ex: 1CPU, 1Gi (memory) : this is known as resource request for a container
+
+minimum no of cpu and memory requested by a pod: resource request
+
+when scheduler tries to place a pod on the node, it uses these no'sto identify a node which has sufficient amount of resources available
+
+you need to a section in pod-definition file, which is resources
+
+resources under spec.containers section, specify the minimum cpu and memory required under 
+spec.containers.resources.requests
+
+apiVersion: v1
+kind: Pod
+metadata:
+  name: myapp-pod
+spec:
+  containers:
+    - name: my-app
+      image: data-processor
+      ports:
+        - containerPort: 8080
+      resources:
+        requests:
+          memory: "2Gi #2 gigibyte
+          cpu: "1CPU   
+
+#when scheduler gets request to place this pod, it looks for a node that has this amount of resources avaialable
+and when the pod is placeed on a node, it gets guaranteed amount resource requested
+
+1CPU means: ?
+#CPU can also be 0.1CPU, which can be specifide as 100m, m->mili
+#CPU can be minimum of 1m, not lower than this
+#1CPU ~ 1vcpu(aws), 1GCP core, 1 Azure core, 1 Hyperthread
+
+you can request higher no of CPUs for the pods provided noped are sufficiently funded
+
+memory:
+minimum is 256mi(mebibyte) or 268M
+
+1G
+
+1G(gigabyte)=1000000000bytes
+1M(Megabyte)=1000000bytes
+1K(kilobyte)=1000bytes
+
+1Gi(Gibibyte)=1073,741,824bytes
+1Mi(Mebibytes)=1048576bytes
+1Ki(kibibyte)=1024 bytes
+
+----------
+
+Resource limits
+
+by default a pod will have no limit/requests to the resource it can consume on the node set, the pod can go up and consume as much resources as required till the node limit, this suffocates the native processes or other containers running on that node
+
+in this case kuberenetes will not look into resource requests/limts on pod definition while scheduling, it will go on default scheduling
+
+you can set a limit for the resource usage for these pods
+
+if a container limit is set to 2CPU: it can consume maximum 2CPU
+if a container limit is set to 512Mi: it can consume maximum 512Mi
+
+you can define limits in pod-definition file under spec.containers.resources
+
+
+apiVersion: v1
+kind: Pod
+metadata:
+  name: web-app-pod
+spec:
+  containers:
+  - name: web-container
+    image: nginx:latest
+    resources:
+      requests:
+        memory: "256Mi"
+        cpu: "500m"
+      limits:
+        memory: "512Mi"
+        cpu: "1000m"
+
+each container can have its own request and limts on CPu and memory
+
+#remember: requests and limits are set for each containers
+#if you have multiple containers, you have to set requests and limits seperately
+
+what happens when a pod tries to exceed resources usage beyond its specified limits?
+#in case of cpu: the system throttles the CPU, so it will not go beyond its limit
+so a container cannot use CPU beyond its limts
+
+#in case of memory; a container can use memory beyond tis limit
+if a pod tries to consume memory than its limit constantly, the pod will be terminates
+you will see logs: terminates with OOM(out of memory) kill
+
+-------------------------
+
+default behaviour
+
+by default kubernetes does not have CPU/memory requests/limits set
+any pod can consume as much resource as required on any node, it suffocate othe process running on that node
+
+-------------
+
+behaviour - CPU
+
+lets say there are two pods(containers within pods), competing for CPU resources in the cluster
+
+1) No Requests and No limits
+any pod can consume as much resource as required on any node, it suffocate othe process running on that node
+one pod can cosume all the cpu resources on the node, preventing other running
+
+Not ideal
+
+2)No requests and we have limits
+in this case kubernetes automatically sets: requests=limits
+
+if limits: 3cpu
+each container is guaranteed of 3cpus at all the time and max it can use is 3cpu
+
+3) requests and limits are set
+request: 1CPU
+limit: 3CPU
+
+the container guaranteed with 1cpu and it can consume upto 3cpu if they are available
+if pod1 needs more cpus and pod2 doesnt need that much cpu sometimes
+we would like to allow pod1 more cpu, as long as pod2 dont needs it.
+
+so we dont want to unnecessarily limit the cpu limts
+
+not the idesl scenario
+
+4) setting requests, but no limits
+
+requests: 1cpu
+each pods gets 1cpu atleast, they can consume as long as cpus available in the node
+
+---------
+
+behaviour - memory
+
+lets say there are two containers, competing for memory resources and are competing for memory in the cluster
+
+1) No requests and No limits
+
+without request/limit set one pod can consume all memory on the node, preventing other pod from loading to memory
+
+not ideal
+
+2)No request, we have limit set
+kubernetes automaticllay sets resource=limit
+
+if limit = 3Gi, then request=3Gi
+so each container gets 3gi and max it can consume 3Gi
+
+3)requests and limits are set
+ request: 1Gi
+ limit: 3Gi
+
+4)set requests, no limits
+ request:  1Gi
+ each pod can consume as much as memory as needed, provided node have sufficient resource available
+ each pod gets minimum 1Gi memory avaialable
+
+ if pod1 is consuming more memory and pod2 is left with very less or no memory
+ unlike CPU, we cannot throttle the memory, once the memory is acquired by a pod unless it is released by the pod, the only way is to kill that pod
+ since here the containers have no limit on memory so kubernets will not kill the pod automatically
+ kill the pod manually and free up all the memory that are used by it 
+
+-------
+
+for thos containers, where resource request/limits are set they get their guaranteed resources and scheduler schedules the correct node
+
+how schueduler schedules those pods which resource requests/limts not set, they can consume any amoiunt of resources, if such pod is places on node1, 
+if pod2 which hase request/limit set it needs to place on a node, when scheduled evaluates node01 for its available resource on what basis it calculates resource avaialability, since pod1 have no resource limit set?
+
+Answer: The Kubernetes scheduler calculates available node capacity strictly by subtracting the sum of declared resource requests of existing Pods from the node's total allocatable capacity—it completely ignores actual runtime usage.
+Because Pod1 has no requests set, the scheduler treats its resource footprint as zero. As a result, the scheduler will place Pod2 onto node01 as if node01 were completely empty, even if Pod1 is actively consuming large amounts of CPU and memory.
+
+• The Allocation Formula: Available capacity is calculated as Node Allocatable Capacity - Sum of All Existing Pod Requests.
+• Zero-Request Assumption: Any Pod without a resources.requests block is assigned a BestEffort Quality of Service (QoS) class. The scheduler counts its CPU and memory footprint as 0.
+
+---------------------
+
+
+by default kubernetes, does not have request requests/limits configured for pods
+
+how do we ensure that every pod created has some default requests/limits set if not requests/limits set in pod-definition file
+
+this is is possible with kubernetes object called LimitRange
+it helps default resource requests/limts set to the containers in pods that are created for thos without requests/limts defined for a container in the pod 
+
+this LimitRange is applicable at the namespace level
+
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: cpu-resource-constraint
+spec:
+  limits:
+    - default:
+        cpu: 500m #cpu default limit is 500m
+      defaultRequest:
+        cpu: 500m #default cpu request is 500m
+      max:
+        cpu: "1"
+      min:
+        cpu: 100m
+      type: container
+
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: memory-resource-constraint
+spec:
+  limits:
+    - default:
+        memory: 1Gi
+      defaultRequest:
+        memory: 1Gi
+      max:
+        memory: 1Gi
+      min:
+        memory: 1Gi
+      type: container
+
+#if namespace is not provided, it will take default namespace    
+
+Combined CPU and Memory Constraints (Most Common)
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: cpu-mem-limit-range
+  namespace: default
+spec:
+  limits:
+  - type: Container
+    default:            # Default limit if none specified
+      cpu: "500m"
+      memory: "512Mi"
+    defaultRequest:     # Default request if none specified
+      cpu: "250m"
+      memory: "256Mi"
+    max:                # Maximum allowed limit
+      cpu: "2"
+      memory: "2Gi"
+    min:                # Minimum allowed request
+      cpu: "100m"
+      memory: "128Mi"
+
+ Pod-Level Constraints (type: Pod)
+ While type: Container restricts individual containers, type: Pod restricts the combined sum of all containers inside a single Pod. Note that default and defaultRequest cannot be used with type: Pod.
+
+ apiVersion: v1
+kind: LimitRange
+metadata:
+  name: pod-limit-range
+  namespace: default
+spec:
+  limits:
+  - type: Pod
+    max:
+      cpu: "4"
+      memory: "4Gi"
+    min:
+      cpu: "200m"
+      memory: "256Mi"
+
+
+
+kubectl apply -f limitrange.yaml  to activate it in the target namespace.
+
+why there is max and min, when there is request and limit?
+
+
+Why Both Pairs Exist
+
+
+Field	           Role              What It Controls
+defaultRequest    Fallback	        Auto-injected as the container's requests.cpu if the user leaves it blank.
+default	Fallback  Auto-injected      as the container's limits.cpu if the user leaves it blank.
+min	              Guardrail	         The lowest requests.cpu a developer is allowed to specify.
+max	              Guardrail	        The highest limits.cpu a developer is allowed to specify.
+
+
+How They Work Together in Practice
+
+• Scenario 1: Developer specifies nothing
+If someone deploys a Pod without any resources block, Kubernetes automatically injects requests.cpu: 500m (from defaultRequest) and limits.cpu: 500m (from default). This prevents the "zero-request" scheduling issue you asked about earlier.
+
+• Scenario 2: Developer requests too little (min violation)
+Suppose a developer writes requests.cpu: 50m in their resource block Pod YAML. Because 50m is lower than your min: 100m, the API server immediately rejects the Pod creation. This prevents developers from gaming the scheduler by requesting tiny amounts of CPU just to get their Pods scheduled onto busy nodes.
+
+• Scenario 3: Developer asks for too much (max violation)
+Suppose a developer writes in their resource block Pod YAML to limits.cpu: "2" (2 cores) in their Pod YAML. Because "2" exceeds your max: "1", the API server immediately rejects the Pod. This stops a single greedy container from monopolizing an entire node's CPU.
+
+• Scenario 4: Developer stays within bounds
+If a developer explicitly sets requests.cpu: 200m and limits.cpu: 800m in their resource block Pod YAML, Kubernetes ignores default and defaultRequest. It checks that 200m >= min (100m) and 800m <= max (1), sees that both rules pass, and allows the Pod to be created.
+------------------
+
+these limits are enforced when a pod is created, if you create orn chnage the LimitRange, it will not affect existing pods
+
+it will only affect newer pods created
+
+--------------------
+
+is there any way to restrict the total amount of resources that can be consumed by all the pods that are running in kubernetes cluster namespace?
+
+what we could do is create quotas at a namespace level
+
+ResourceQuota is a namespace level object that can be created to set hard limits for requests and limits
+
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: my-resource-quota
+spec:
+  hard:
+    requests.cpu: 4
+    requests.memory: 4Gi
+    limts.cpu: 10
+    limits.memory: 10Gi
+
+it limits the max cpu and memory that would be consumed by all the pods together in Namespace in a cluster, 
+if this quota is reached then kubernetes will not schedule new pods to this namespace in cluster
+
+
+
+
+
+

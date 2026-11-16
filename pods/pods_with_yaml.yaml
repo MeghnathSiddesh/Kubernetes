@@ -33,7 +33,9 @@ metadata:
 
 spec: 
   containers: 
-    - name: nginx-container
+    - name: nginx-container #name of container, container name should be always and only be smalle case 
+    
+    #alphabets
       image: nginx
     - name: support-container
       image: image_to_support_container

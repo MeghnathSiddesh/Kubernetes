@@ -1,0 +1,52 @@
+we have deployed various pods on different nodes in our cluster with the help of replicasets and deployments
+
+we made sure multiple copies of pods are running across various different worker nodes
+
+DeamonSets are like replicasets, it helps deploy multiples instances of pods, but it deploys one copy on each node of the cluster(includes master node?)
+
+whenever a new node is added to the cluster a replica of pod is automatically added to that node,
+and when a node is removed, the pod is automatically removed
+
+the DeamonSet ensures that one copy of pod is always present in all nodes of cluster
+
+use cases of DeamonSet
+to deploy a monitoring agent or log collector on each of your nodes in the cluster, a deamonset is perfect for that
+you dont have to worry about adding, removing monitoring agent from these nodes, when there are changes in your cluster, deamonset will tc of that
+
+one of the worker node component that is required in every node of the cluster is kube proxy
+the kube proxy component can be deployed used deamonset on every node
+the kube proxy component can be used as a deamonset in the cluster
+
+another use case is for networking
+networking solutions like calico requires an agent to be deployed on each node in the cluster
+
+creating a deamonset is similar to replicaset
+
+apiVersion: apps/v1
+kind: DeamonSet
+metadata: 
+  name: monitoring-daemon 
+  labels: 
+    app: monitor
+spec: 
+  template:
+    name: monitoring-agent
+      labels: 
+        app: monitor
+    spec: 
+      containers: 
+        - name: monitoring-daemon
+          image: monitoring-daemon
+  #replicas: 3, no replicas needed here, as each node will have one deamonset pod
+
+  kubectl create -f deamonset-definition.yaml
+
+  kubectl get daemonsets
+
+  kubectl describe daemonsets monitoring-daemon
+
+  ------------
+
+  how does deamonset works, that it schedules each node to have one daemonset pod
+
+   

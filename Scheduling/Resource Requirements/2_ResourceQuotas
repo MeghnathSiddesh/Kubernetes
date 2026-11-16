@@ -1,0 +1,44 @@
+A ResourceQuota in Kubernetes is a namespace-level policy object that caps the total aggregate compute resources, storage, and object counts that all workloads in a namespace can consume combined
+
+While a LimitRange sets boundaries on an individual container or Pod, a ResourceQuota sets a budget for the entire team or application sharing a namespace.
+
+Example ResourceQuota YAML
+
+You define the total namespace budget under spec.hard.
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: team-a-quota
+  namespace: team-a
+spec:
+  hard:
+    # Compute Resource Quotas
+    requests.cpu: "4"
+    requests.memory: "8Gi"
+    limits.cpu: "8"
+    limits.memory: "16Gi"
+
+    # Storage Quotas
+    requests.storage: "100Gi"
+    persistentvolumeclaims: "10"
+
+    # Object Count Quotas
+    pods: "20"
+    services: "10"
+    services.loadbalancers: "2"
+
+
+
+What ResourceQuota Controls
+
+• Compute Resources: Caps the sum of requests.cpu, requests.memory, limits.cpu, and limits.memory across every Pod in the namespace.
+• Storage Resources: Limits total disk space (requests.storage) and the total number of PersistentVolumeClaims (PVCs) a namespace can create.
+• Object Counts: Restricts the total number of Kubernetes API objects—such as pods, services, configmaps, secrets, or expensive cloud resources like services.loadbalancers.
+
+Important Side Effect: Mandatory Requests and Limits
+
+When you activate a compute ResourceQuota (like requests.cpu or limits.memory) in a namespace, every Pod created in that namespace must explicitly declare its CPU and memory requests/limits.
+• If a developer tries to deploy a Pod without a resources block, the API server immediately rejects it.
+• This happens because Kubernetes cannot track whether the Pod fits inside the namespace budget if its resource footprint is unknown.
+• Best Practice: Always pair a ResourceQuota with a LimitRange in the same namespace so the LimitRange automatically injects default requests/limits before the ResourceQuota evaluates the Pod.
+

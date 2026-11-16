@@ -58,3 +58,13 @@ Would you like to dive deeper into any specific area, such as:
 • How Server-Side Apply differs from traditional client-side apply?
 • Troubleshooting common kubectl apply errors (like immutable field conflicts or annotation size limits)?
 • Using kubectl apply with Kustomize (kubectl apply -k)?
+
+---------------
+
+when you modify something which is immutable and when you apply kubectl apply, th expectation is to delet the pod and recreate new pod(as the change is immutable)
+
+but kubernetes will not do such thing
+
+you use
+
+kubectl replace --force -f updated_definition.yaml

@@ -1,0 +1,52 @@
+A DaemonSet is a Kubernetes controller that ensures one copy of a specific Pod runs on all (or a selected subset of) nodes in a cluster. As new nodes join the cluster, the DaemonSet automatically schedules the Pod onto them, and when nodes are removed, those Pods are garbage collected.
+
+How a DaemonSet Works
+
+• Automatic Node Coverage: Unlike a Deployment where you specify a fixed number of replicas (replicas: 3), a DaemonSet scales dynamically with your cluster's node count.
+
+• Pod Placement & Scheduling: The DaemonSet controller creates Pods with a specific node affinity (spec.affinity.nodeAffinity) targeting each matching node. While modern Kubernetes versions pass these Pods through the default scheduler (so resource requests and limits are still respected), the scheduler is strictly bound to place each Pod on its assigned target node.
+
+• Targeting Specific Nodes: By default, a DaemonSet places a Pod on every worker node. You can restrict it to specific hardware or roles—such as GPU nodes or SSD-backed nodes—using nodeSelector or nodeAffinity.
+
+• Handling Control Plane Nodes: Control plane (master) nodes have a taint (node-role.kubernetes.io/control-plane:NoSchedule) that blocks normal Pods. To run a DaemonSet on master nodes too (common for networking and monitoring), you must add matching tolerations to the DaemonSet's Pod template.
+
+Common Use Cases
+
+• Cluster Networking (CNI): Running network plugins like Calico, Cilium, or Flannel on every node so Pods can communicate across the cluster.
+• Log Collection: Deploying log forwarders like Fluentd or Filebeat on every node to ship container logs to a central system.
+• Node Monitoring: Running metrics agents like Prometheus Node Exporter or Datadog agents to collect host-level CPU, memory, and disk stats.
+• Cluster Storage Daemons: Running distributed storage drivers (like Ceph or GlusterFS) on storage nodes.
+
+Example DaemonSet YAML
+
+Here is a standard DaemonSet manifest that deploys a Fluentd log collector onto every node, including control plane nodes via tolerations:
+
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: fluentd-log-collector
+  namespace: kube-system
+spec:
+  selector:
+    matchLabels:
+      app: fluentd
+  template:
+    metadata:
+      labels:
+        app: fluentd
+    spec:
+      tolerations:
+      # Allows scheduling on control-plane/master nodes
+      - key: node-role.kubernetes.io/control-plane
+        operator: Exists
+        effect: NoSchedule
+      containers:
+      - name: fluentd
+        image: fluent/fluentd:v1.16
+        resources:
+          requests:
+            cpu: "100m"
+            memory: "200Mi"
+          limits:
+            cpu: "200m"
+            memory: "500Mi"
