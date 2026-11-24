@@ -1,0 +1,45 @@
+The leaderElection block ensures High Availability (HA) by making sure only one instance of your custom scheduler is actively scheduling pods at any given time, even if you run multiple replicas for fault tolerance.
+
+Why It Is Needed
+
+• Prevents Conflicts: If two replicas of my-scheduler run simultaneously and both try to assign the same pod to different nodes, they would cause race conditions and scheduling errors.
+• Enables Failover: Running multiple replicas (e.g., 2 or 3 pods in a Deployment) ensures that if the active scheduler crashes, another standby replica immediately takes over.
+
+Configuration Breakdown
+
+• leaderElect: true: Turns on the leader election mechanism. If set to false, every replica tries to schedule pods at the same time.
+• resourceNamespace: kube-system: Tells Kubernetes which namespace to store the lock object in. Keeping system-level locks in kube-system is standard practice.
+• resourceName: lock-object-my-scheduler: Sets the unique name of the Lease object used as a lock. Each custom scheduler must have its own distinct resourceName so it does not collide with the default kube-scheduler.
+
+How It Works Step-by-Step
+
+1. Race to Acquire the Lease: When you deploy multiple replicas of my-scheduler, all of them try to create or acquire a Kubernetes Lease resource named lock-object-my-scheduler in the kube-system namespace.
+2. One Winner Becomes Leader: The Kubernetes API server guarantees that only one replica succeeds in writing its identity (usually its pod name/hostname) into the Lease object's holderIdentity field. That replica becomes the active leader.
+3. Standby Replicas Wait: The losing replicas enter a standby mode. They do not schedule any pods, and instead continuously watch the Lease object.
+4. Heartbeats Maintain Leadership: The active leader periodically updates the renewTime timestamp on the Lease object (by default, every 2 seconds) to prove it is still alive and healthy.
+5. Automatic Failover: If the leader pod crashes, freezes, or loses network access, it stops updating the Lease. Once the leaseDuration expires (default is 15 seconds), the standby replicas notice the expired lease, race to claim it, and a new leader takes over seamlessly.
+
+Quick Note on Your YAML Syntax
+
+In your snippet, kind is written in camelCase. Kubernetes requires PascalCase for kind (KubeSchedulerConfiguration with a capital K), otherwise the scheduler pod will fail to start with a schema validation error.
+If you'd like, I can help you with:
+• Writing the Deployment and RBAC manifest (ClusterRole/Role) needed so my-scheduler has permission to manage leases
+• Tuning leader election timers (leaseDuration, renewDeadline, retryPeriod) for faster failover
+• Explaining how to assign specific pods to use my-scheduler
+Let me know what you'd like to explore next!
+
+when this leaderElection: option is used
+
+The leaderElection option is used whenever you run multiple replicas (instances) of a scheduler in a High Availability (HA) setup to eliminate a single point of failure.
+
+When to Set leaderElect: true
+
+• Multi-Node Production Clusters: Standard production clusters usually have 3 or 5 control-plane nodes, with an instance of the scheduler running on each node. Leader election ensures they coordinate safely.
+• Custom Scheduler Deployments (replicas > 1): If you deploy your my-scheduler as a Kubernetes Deployment with 2 or more replicas so that pod scheduling continues uninterrupted during node upgrades or pod crashes, you must enable leader election.
+• Rolling Updates: When you update your custom scheduler's image or configuration, a new pod spins up before the old one terminates. Leader election ensures a clean handoff without both pods scheduling simultaneously during the transition.
+
+When to Set leaderElect: false (Not Needed)
+
+• Single-Replica Setup (replicas: 1): If you only ever run one pod of your custom scheduler (for example, in a local lab, dev environment, or Minikube), there are no other replicas to compete with, so leader election adds unnecessary API server overhead.
+• Static Pod on a Single Control-Plane Node: Simple single-master clusters often disable leader election because only one scheduler process exists.
+If you tell me how you are deploying my-scheduler (e.g., as a multi-replica Deployment or a static pod) and your Kubernetes version, I can provide the exact RBAC permissions and Deployment YAML tailored to your setup.

@@ -1,0 +1,73 @@
+we use kubectl utility to perform various kinds of operations on our kubernetes cluster
+
+everytime we send a request to create a pod, the request goes to apiserver and pod is created and information is persisted in the etcd database
+
+when request hits the api server, it goes through an authentication process and this is usually done through certificates
+
+if request was sent through kubectl, the kubeconfig file have the certificates configured 
+authentication process is resposible for identifying the user making request and ensure the user is valid
+
+then the request goes through an authorisation process and this is where we check whether user has permissions to perform such operations
+it is acheived through RBAC
+so authorisation is done through RBAC
+
+most of the rules that we create through RBAS is at the kubernetes API level and what user is allowed to make what kind of API operations
+it does not go beyond that
+
+what if you want to do more than just define what kind of access a user have to an object
+
+for ex: when a pod creation request comes in, you'd like to review the configuration file and look at the image name and say image from public docker registry is not allowed
+
+only allow images from specific internal registry or to enforce that we must never use the latest tag for image 
+or 
+if the container is running as root user then you dont want to allow that request
+or allow certain capabilities only
+
+or to enforce that metadata always contains labels
+
+etc.. these things you can't acheive through existing RBAC
+so we need admission controllers here 
+
+admission controllers help us implement better security measure to enforce how a cluster is used apart from simply validating configuration, admission controllers can do a lot more 
+
+such as change the request itself or perform additional operations before the pod gets created 
+there are number of admission controllers that come pre-built with kubernetes, such as 
+
+AlwaysPullImages: ensure everytime a pod is created, the images are always pulled 
+DefaultStorageClass: observes the PVC's and automatically adds a default storage class to them if one is not specified 
+
+EventRateLimit: help set a limit on the requests with the API server can handle at a time, to prevent pi server from flooding with requests
+
+NamespaceExists: rejects requests to namespaces that do not existing
+kubectl run nginx --image nginx --namespace blue
+
+when we run this command the NamespaceExists admission controller checks if the namespace exists or not
+if not exists then gives error
+
+etc...
+
+#to see list of admission controllers enabled 
+
+#when cluster is set up manually
+kube-apiserver -h | grep enable-admission-plugins
+
+#when cluster setup using kubeadm
+kubectl exec kube-apiserver-controlplane -n kube-system -- kube-apiserver -h | grep enable-admission-plugins
+
+#to add/enable an admission controller
+set up manually
+
+update the admission controller flag on kube-apiserver.service to add new admission controllers
+
+--enable-admission-plugins=NodeRestriction, namespaceAutoProvision, #add admission controllers here
+
+--disable-admisson-plugins = #mention those admisison controllers to be diabled
+
+#set up kubeadm
+update the admission controller within the kubeapiserver manifest file
+
+#kube-apiserver.yaml
+
+spec.containers:
+  - command:
+      - --enable-admission-plugins=NodeRestriction, namespaceAutoProvision, #add admission controllers here

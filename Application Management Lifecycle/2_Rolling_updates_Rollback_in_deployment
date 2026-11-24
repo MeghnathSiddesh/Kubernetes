@@ -1,0 +1,187 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web-app
+spec:
+  replicas: 4
+  revisionHistoryLimit: 5 # Keeps 5 old ReplicaSets for rollbacks
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1         # Allows up to 5 Pods temporarily (4 + 1)
+      maxUnavailable: 1   # Ensures at least 3 Pods are always serving traffic (4 - 1)
+  selector:
+    matchLabels:
+      app: web-app
+  template:
+    metadata:
+      labels:
+        app: web-app
+    spec:
+      containers:
+      - name: nginx
+        image: nginx:1.25
+        ports:
+        - containerPort: 80
+        readinessProbe:   # Crucial: traffic won't route until this passes
+          httpGet:
+            path: /
+            port: 80
+          initialDelaySeconds: 5
+          periodSeconds: 5
+
+# Based on your manifest, Kubernetes manages the update by creating a new ReplicaSet (for the new version, e.g., nginx:1.26) and gradually scaling it up while scaling down the old ReplicaSet (nginx:1.25).
+
+# Because you configured replicas: 4, maxSurge: 1, and maxUnavailable: 1, Kubernetes operates within two strict boundaries throughout the entire rollout:
+# • Maximum total pods allowed: 5 (replicas 4 + maxSurge 1)
+# • Minimum ready pods required: 3 (replicas 4 - maxUnavailable 1)
+
+
+Step-by-Step Execution Flow
+
+1. Initial State
+
+• Old ReplicaSet (v1): 4 Ready pods (4/4 available).
+• New ReplicaSet (v2): 0 pods.
+• Total Pods: 4 (All 4 receiving traffic).
+
+
+2. The Surge & Immediate Termination
+
+When you apply the updated YAML (e.g., changing the image to nginx:1.26), the Deployment controller immediately performs two actions simultaneously:
+
+• Scales Up v2 by 1: It creates 1 new pod (v2-pod-1), bringing the total pod count to 5 (hitting the maxSurge: 1 ceiling). At this moment, v2-pod-1 is NotReady because it is pulling the image and waiting for the readinessProbe (initialDelaySeconds: 5).
+• Scales Down v1 by 1: Because maxUnavailable: 1 allows dropping down to 3 ready pods, Kubernetes immediately terminates 1 old pod (v1-pod-1).
+State at this moment: 3 Ready (v1), 1 Terminating (v1), 1 Starting (v2). Total active pods serving traffic = 3.
+(note: the new pod is still in starting state while the old is terminating)
+
+
+3. Readiness Gate & Next Wave
+
+• Kubernetes waits for v2-pod-1 to pass its readinessProbe (HTTP GET / on port 80).
+• Until that probe succeeds, the Kubernetes Service (and your ALB) will not route any traffic to v2-pod-1.
+• Once v2-pod-1 passes the probe and becomes Ready, your available pod count is back to 4 (3 v1 + 1 v2).
+• Now that the maxUnavailable budget has recovered, Kubernetes repeats the cycle:
+	1. Terminates a second old pod (v1-pod-2).
+	2. Creates a second new pod (v2-pod-2).
+
+
+4. Repeating the Cycle Until Completion
+
+This rolling wave continues—bringing up v2 pods as v1 pods terminate—always keeping at least 3 pods Ready and never exceeding 5 total pods at any point.
+
+5. Final State & Rollback History
+
+• Old ReplicaSet (v1): Scaled to 0 pods, but the empty ReplicaSet object is kept in the cluster because you set revisionHistoryLimit: 5. 
+# (If you run kubectl rollout undo deployment/web-app, Kubernetes simply reverses this exact process back to v1(now V2 will be old pods and new pods will be created as per V1 deployment image)).
+• New ReplicaSet (v2): 4 Ready pods (4/4 available).
+
+----------------------------------------------
+Crucial Catch for Your Stateful Application
+
+Notice two things in your current YAML that will still disrupt active users if this app is stateful:
+1. maxUnavailable: 1 kills capacity immediately: In Step 2, Kubernetes kills v1-pod-1 before v2-pod-1 is ready, causing a sudden 25% drop in capacity and forcing active users on v1-pod-1 to disconnect immediately. 
+# we need to set, maxUnavailable: 0 this forces Kubernetes to wait until v2-pod-1 is Ready before terminating v1-pod-1.
+2. Missing terminationGracePeriodSeconds & preStop: Without these fields, Kubernetes defaults to a 30-second grace period and sends SIGTERM to nginx immediately upon termination. Because your ALB takes a few seconds to deregister the pod's IP, active users on a terminating pod will hit dropped connections or 502 errors unless you add a preStop sleep hook and increase terminationGracePeriodSeconds.
+
+----------------------------------------------
+
+#  how to ensure that active users are not disrupted and new connections are going to active pods
+
+# To ensure new connections only go to active pods while existing users on terminating pods are not disrupted, you must coordinate two layers: Kubernetes Pod Lifecycle and ALB Target Group Deregistration.
+
+1. Updated Deployment YAML (web-app)
+
+Modify your YAML with four critical additions
+ (maxUnavailable: 0, 
+ terminationGracePeriodSeconds, 
+ preStop hook, 
+ and nginx -s quit):
+--
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web-app
+spec:
+  replicas: 4
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1        #this ensures that kubernetes will try to bring 5 pods running when rollout
+      maxUnavailable: 0  # 1. Never terminate an old pod until the new pod is Ready
+  selector:
+    matchLabels:
+      app: web-app
+  template:
+    metadata:
+      labels:
+        app: web-app
+    spec:
+      # 2. Total time allowed for existing users to finish their sessions (e.g., 15 mins) 
+      terminationGracePeriodSeconds: 900
+      containers:
+      - name: nginx
+        image: nginx:1.25
+        ports:
+        - containerPort: 80
+        readinessProbe:
+          httpGet:
+            path: /
+            port: 80
+          initialDelaySeconds: 5
+          periodSeconds: 5
+        lifecycle:
+          preStop:
+            exec:
+              # 3. Wait 30s for ALB to stop sending NEW traffic, then gracefully drain NGINX
+              command: ["/bin/sh", "-c", "sleep 30 && /usr/sbin/nginx -s quit"]
+
+--
+#the rollout is completely managed by Deployment here
+#so bringing up new pods and terminating old pods done by deployment based on yaml file
+#deployment also look after: telling LB that this is new pod and send traffic to this pod
+#managing active connections, stickyness etc is done by LB
+2. ALB / Ingress Configuration (Crucial Step)
+
+# Because you are using an AWS ALB (via the AWS Load Balancer Controller), you must also set matching timeouts on your Kubernetes Service or Ingress annotations so the ALB doesn't cut off users before your pod finishes draining:
+
+metadata:
+  annotations:
+    # Keep sticky sessions active so existing users stay on their assigned pod
+    alb.ingress.kubernetes.io/target-group-attributes: |
+      stickiness.enabled=true,
+      stickiness.lb_cookie.duration_seconds=3600,
+      deregistration_delay.timeout_seconds=900
+
+
+---------------
+3. How Both Goals Are Achieved Step-by-Step
+
+When you deploy an update (nginx:1.26), this exact sequence protects both new and existing users:
+
+Goal A: Ensuring New Connections Only Go to Active Pods
+
+1. New Pod Warms Up First (maxUnavailable: 0): Kubernetes spins up 1 new pod (v2-pod-1). Because maxUnavailable is 0, zero old pods are touched yet.
+2. Readiness Gate: The ALB does not register v2-pod-1 until its readinessProbe succeeds. Once v2-pod-1 is Ready, all 5 pods (4 old + 1 new) are healthy and accepting new users.
+3. Pod Marked Terminating: Kubernetes now selects 1 old pod (v1-pod-1) for termination and immediately removes its IP from the Kubernetes Endpoints object.
+4. The 30-Second preStop Buffer:
+	• Removing the IP from Kubernetes triggers the AWS Load Balancer Controller to call the AWS API (DeregisterTargets), which takes 5 to 20 seconds to propagate across ALB nodes.
+	• During this propagation window, sleep 30 keeps NGINX running normally so any last-second requests routed by the ALB still succeed without 502 Bad Gateway errors.
+	• After ~20 seconds, the ALB marks v1-pod-1 as draining and routes 100% of new connections to the remaining active pods.
+
+
+Goal B: Ensuring Active Users Are Not Disrupted
+
+5. Graceful NGINX Shutdown (nginx -s quit):
+	• Once the 30-second sleep ends, nginx -s quit runs (or Kubernetes sends SIGQUIT/SIGTERM).
+	• Unlike a hard kill (SIGKILL), nginx -s quit tells NGINX to stop accepting any new connections while keeping existing TCP/HTTP/WebSocket connections open until those active users finish their requests/sessions.
+6. The Grace Period Window (terminationGracePeriodSeconds: 900):
+	• Kubernetes will wait up to 900 seconds (15 minutes)—matching your ALB deregistration_delay.timeout_seconds—for NGINX to finish serving all active users.
+	• As soon as the last active user disconnects from v1-pod-1, the NGINX process exits cleanly, the pod disappears, and Kubernetes moves on to updating v1-pod-2.
+
+
+terminationGracePeriodSeconds: 900, max the kubernetes wait till it terminates the pod
+#once the active connections are completed gracefully, even though there is sometime in 900s, kubernetes will shutdown the pod
+

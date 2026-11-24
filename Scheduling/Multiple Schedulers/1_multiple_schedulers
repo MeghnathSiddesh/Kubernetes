@@ -1,0 +1,133 @@
+we have seen how default schedulers work in kubernetes, we have an algorithm that distributes pods across nodes evenly, as well as based on various conditions we specify through taints and tolerations and node affinity etc..
+
+what if none of these satidies your needs 
+you have specific applications that needs to deployed on nodes after performing some additional checks
+so you decided to have your won scheduling algorithm to place pods on nodes, so that you can add your own custom condtions and checks in it
+
+you can write your own kubernetes scheduler program, package it and deploy it as the default scheduler or as additional scheduler in the cluster 
+
+that way all of the applictions go through dafult scheduler and some specific applications you choose go through custome scheduler
+
+you kubernetes cluster can have multiple schedulers at a time 
+
+when creating a pod/deployment you cna instruct kubernetes to have pod scheduled by custome scheduler
+
+when there are multiple schedulers their names should be different, so we can identify as seperate schedulers
+
+#default scheduler is named as default-scheduler
+this is configured in kube scheduler configuration file
+
+#scheduler-config.yaml
+
+apiVersion: kubescheduler.config.k8s.io/v1
+kind: kubeSchedulerConfiguration
+profiles: 
+  - schedulerName: default-scheduler 
+  #you dont need to set default scheduler name here, because if you dont set, it will take default scheduler
+
+  for the other scheduler, we could create a seperate configuration file
+
+
+#scheduler-config-1.yaml
+
+apiVersion: kubescheduler.config.k8s.io/v1
+kind: kubeSchedulerConfiguration
+profiles: 
+  - schedulerName: my-scheduler-1
+
+
+
+#scheduler-config-2.yaml
+
+apiVersion: kubescheduler.config.k8s.io/v1
+kind: kubeSchedulerConfiguration
+profiles: 
+  - schedulerName: my-scheduler-2
+
+---------------------------------
+
+Deploying an additional scheduler
+
+1) we download the kube-scheduler binary and run it as a service with set of options
+
+this is not how we deploy 99% of time today
+
+2) Deploying additional scheduler as a pod
+
+#my-custom-scheduler.yaml
+
+apiVersion: v1
+kind: Pod 
+metadata:
+  name: my-custom-scheduler
+  namespace: kube-system        #standard namespace for core cluster components.
+spec:
+  containers:
+    command:
+      - kube-scheduler
+    args:
+      - --bind-address=127.0.0.1
+      - --kubeconfig=/etc/kubernetes/scheduler.conf  #scheduler.conf has the authentication information to connect to kubernetes api server
+      - --config=/etc/kubernetes/my-scheduler-config.yaml  #this is custom kube scheduler file, passed as config option to the scheduler pod
+      - --leader-elect=false
+      - --v=2
+      image: k8s.gcr.io/kube-scheduler-amd64:v1:xx:x
+      name: kube-scheduler
+
+
+---------------------
+
+image: k8s.gcr.io/kube-scheduler-amd64:v1:xx:x -> Pulls the official scheduler binary image (k8s.gcr.io/kube-scheduler-amd64:v1:xx:x). Note that the v1:xx:x tag is a placeholder that needs to be replaced with your cluster's exact Kubernetes version (for example, v1.30.0), and newer clusters use registry.k8s.io instead of k8s.gcr.io.
+
+---------------------
+#my-scheduler-config.yaml
+
+apiVersion: kubescheduler.config.k8s.io/v1
+kind: kubeSchedulerConfiguration
+profiles:
+  - schedulerName: my-scheduler #this is the name of the scheduler and this name pods pickup for scheduling
+leaderElection: #used when muliple masters are ther for HA
+  leaderElect: true
+  resourceNamespace: kube-system
+  resourceName: lock-object-my-scheduler
+
+#leaderElect is used when we have multiple copies of scheduler running on different master nodes as for HA setup where we have multiple master nodes with scheduler process running on all of them
+
+if multiple copies of scheduler are running on different nodes, only one can be active at a time,
+leaderElect option helps in choosing who will lead the scheduling activities
+
+this is HA setup(when having multiple masters)
+
+
+
+-----------------
+
+How to deploy additional scheduler as an deployment
+
+-------------------
+
+How do you make a pod or deployment to use this custom-scheduler 
+
+# add a new section under spec , schedulerName and specify your scheduler
+
+apiVersion: v1
+kind: Pod
+metadata:
+  name: nginx
+spec:
+  containers:
+   - name: nginx
+     image: nginx
+  schedulerName: my-custom-scheduler
+
+kubectl cpply -f definition.yaml
+#if scheduler is not configured properly the pod will remain in pending state
+
+#to view which scheduler it used, see under source section
+kubectl get events -o wide
+
+#this will list all the event in current namespace
+
+#you can also view logs of scheduler
+kubectl logs my-custom-scheduler --namespace=kube-system
+

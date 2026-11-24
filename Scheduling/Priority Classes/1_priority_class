@@ -1,0 +1,100 @@
+priority classes in kubernetes
+
+kubernetes runs applications as pods with different priorities
+
+for ex: kubernetes controlplane components itself run as pods within the cluster
+these workloads need to run always
+
+similarly we may have priority databases, critical pods running on the cluster, we may have lower priority pods like background jobs
+
+we need to make sure that higher priority workloads gets scheduled without being interrupted by lower priority pods
+
+this is where priority classes comes in 
+priority classes helps us define priority for pods, so higher priority gets priority over lower priority pods 
+if a higher priority pod cannot be scheduled due to resource constraints, the scheduler will try to terminate a lower priority pods to make that happen(preemption)
+
+priority classes are non namespaced objects, so they are not created within a specific namespace 
+
+so once they are created, they are available to configure on any pods in any namespace 
+
+how you define priorities?
+we define using range of numbers 
+a priority can be defined as high as 1B(10^9) to low as -2Billion : this is for application workloads(worker node pods)
+a larger number indicate higher priority
+
+there is seperate range that is dedicated for internal system critical pods such as kubernetes controlplane components, they always get the highest priority upto 2Billion
+
+---------------
+
+#listing exisitng priority classes
+kubectl get priorityclass
+
+#creating a new priority class
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass 
+metatdata:
+  name: high-priority
+value: 1000000000
+description: "priority class for mission critical pods" #description is optional
+
+#once a priority class is created, we will associate this priority class to a pod by using priority class name property inside pod definition file
+
+apiVersion: v1
+kind: Pod
+metadata:
+  name: nginx
+spec:
+  containers:
+    - name: nginx
+      image: nginx
+      ports:
+        - containerPort: 8080
+  priorityClassName: high-priority
+
+#when this pod is created, it is assumed to have this priority, that is assigned to the priorityclass
+
+what if i dont specify a priorityclassfor a pod?
+by default, pod is assumed to have priority value to be Zero
+
+for those pods whose priority is not set, before they are getting scheduled you can set a priority using globaldefault set to true
+
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass 
+metatdata:
+  name: high-priority
+value: 1000000000
+globaldefault: true #optional feild, used to define default priorities of all the pods in the cluster, if there are no priorityclass defined expicitly in that pods configuiration file
+
+globaldefault property can only defined inside single priority class, you cannot have multiple default values
+
+-------------------------
+
+Effect of pod priority
+
+there are 2 workloads with 2 different priorities that needs to be scheduled 
+a critical app of higher priority 7
+a lower priority pods of priority 5
+
+since critical apps have higher priority they gets places first 
+if there is still resources available, lower priority pods gets placed 
+
+now lets say we got higher priority pods with priority 6 needs to be scheduled
+and there are no more resources available on the cluster 
+
+do we evict exisiting workloads or does thes pods wait till the resources are available 
+
+that behaviour is defined by preemption policy in priorityclass definition
+
+if preemption is not set that default value is preempt lower priority pods 
+
+PreemotionPolicy: PreemptLowerPriority
+
+so it kills exisiting lower priority pods and takes their plae
+
+if you do not want to kill or evict the exisiting pod, instead wait for cluster resources to free up
+then
+PreemotionPolicy: never
+Nopreemption and newer pods will wait in to be scheduled in scheduling queue
+However, in scheduling queue, the higher priority pods gets placed in first over other pods that alos waiting for needs to scheduled(inside scheduling queue)
+
+so priority still applies only in scheduling queue

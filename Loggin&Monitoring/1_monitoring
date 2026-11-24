@@ -1,0 +1,35 @@
+Monitoring a Kubernetes cluster
+
+how do you monitor resource consumption on kubernetes,
+what would you like to monitor?
+
+node level metrics: 
+such as no of nodes in cluster, how many of them are healthy, performance metrics such as CPU, memory, nework, disk utilisation etc
+
+pod level metrics:
+no of pods, performance metric of each pod such as CPU, memory consumption on them
+
+we need a solution that will monitor these metrics and store them and provide analytics around this data
+
+there are no of open source solutions available today, such as metrics server, prometheus, elastic stack, datadog, dynatrace
+
+metrics server is widely used
+you can have one metrics server per kubernetes cluster
+it retrievesmetric from each o the kubernetes nodes and pods and aggregates them and stores them in memory
+(metrics server is an in-memory monitoring tool and not stores metric in disk) so you cannot see historical performance data
+for that we must rely on advances monitoring solutions we shared earlier in this page 
+
+how metrics generated for pods in these nodes?
+through kubelet in each node, it contains a subcomponent called cAdvisor or container advisor it is responsible for retreving performance metrics from pods and exposing them through kubelet api to make the mertics available for the metrics server
+
+how to deploy the metric server?
+get the metric server executable from git and run it as apply command 
+
+kubectl apply -f metricserver.yaml
+
+#for cluster performance(all nodes)
+kubectl top nodes
+it displays cpu and memory
+
+#for pods performance
+kubectl top pods

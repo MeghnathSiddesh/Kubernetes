@@ -1,0 +1,78 @@
+Role, ClusterRole, and RoleBinding (along with ClusterRoleBinding) are the four core building blocks of Kubernetes RBAC (Role-Based Access Control). Together, they define who can perform what actions on which resources in your cluster.
+
+Quick Comparison
+
+
+Object	Scope	Purpose
+Role	Single Namespace	Defines permissions (rules) inside one specific namespace.
+ClusterRole	Entire Cluster	Defines permissions across all namespaces, or for cluster-wide resources (like Nodes).
+RoleBinding	Single Namespace	Grants a Role (or ClusterRole) to a user or ServiceAccount within one namespace.
+ClusterRoleBinding	Entire Cluster	Grants a ClusterRole to a user or ServiceAccount across the entire cluster.
+
+
+1. Role (What can be done in one namespace)
+
+A Role is a list of permission rules that apply strictly to one specific namespace. Each rule specifies:
+• apiGroups: The API group containing the resource (e.g., "" for core resources like Pods, coordination.k8s.io for Leases).
+• resources: The Kubernetes objects (e.g., pods, services, leases).
+• verbs: The allowed actions (e.g., get, list, watch, create, update, delete).
+Example: Allowing management of Lease objects only inside kube-system:
+yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: my-scheduler-lease-role
+  namespace: kube-system
+rules:
+- apiGroups: ["coordination.k8s.io"]
+  resources: ["leases"]
+  verbs: ["get", "list", "watch", "create", "update"]
+Use code with caution.
+
+2. ClusterRole (What can be done cluster-wide)
+
+A ClusterRole defines permissions just like a Role, except it has no namespace and works at the cluster level. You use a ClusterRole in three cases:
+• Cluster-scoped resources: Objects that do not live in any namespace, such as nodes or persistentvolumes.
+• Non-resource endpoints: Health checks or metrics paths like /healthz or /metrics.
+• Namespaced resources across all namespaces: For example, allowing a scheduler to watch pods in every namespace at once.
+Example: Allowing my-scheduler to read nodes and bind pods across the cluster:
+yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: my-scheduler-clusterrole
+rules:
+- apiGroups: [""]
+  resources: ["nodes"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: [""]
+  resources: ["pods", "bindings"]
+  verbs: ["get", "list", "watch", "create", "update", "patch"]
+Use code with caution.
+
+3. RoleBinding (Who gets those permissions in one namespace)
+
+A Role or ClusterRole on its own does nothing until you attach it to an identity. A RoleBinding connects two things inside a single namespace:
+• subjects: Who receives the permissions (a ServiceAccount, User, or Group).
+• roleRef: Which Role (or ClusterRole) is being granted.
+Example: Attaching my-scheduler-lease-role to your my-scheduler-sa ServiceAccount inside kube-system:
+yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: my-scheduler-lease-binding
+  namespace: kube-system
+subjects:
+- kind: ServiceAccount
+  name: my-scheduler-sa
+  namespace: kube-system
+roleRef:
+  kind: Role
+  name: my-scheduler-lease-role
+  apiGroup: rbac.authorization.k8s.io
+Use code with caution.
+(Note: To grant a ClusterRole across the entire cluster rather than just one namespace, you use a ClusterRoleBinding, which has the exact same structure without a namespace field.)
+
+Pro Tip: Reusing a ClusterRole with a RoleBinding
+
+You can reference a ClusterRole inside a namespaced RoleBinding. This lets admins define a standard set of rules once (e.g., admin or view ClusterRole) and grant those permissions to a user inside only one specific namespace.

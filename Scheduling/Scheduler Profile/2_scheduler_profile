@@ -1,0 +1,65 @@
+Scheduler profiles allow a single kube-scheduler instance to run multiple distinct scheduling configurations (sets of plugins and weights), enabling different workloads to use tailored placement strategies without deploying separate scheduler binaries.
+
+
+Why Use Scheduler Profiles?
+
+Running separate scheduler binaries (multi-scheduler setups) introduces operational overhead and scheduling conflicts. Profiles solve this cleanly:
+• Eliminate Race Conditions: Multiple independent schedulers maintain separate cluster caches and can simultaneously assign different Pods to the same remaining node resources. A single scheduler with multiple profiles shares one unified cluster cache, preventing resource overcommitment.
+• Workload-Specific Optimization: Different applications need opposite placement behaviors. Batch jobs benefit from packing tightly onto fewer nodes to save costs (MostAllocated), while high-availability web apps need spreading across nodes (LeastAllocated).
+• Lower Operational Overhead: You only manage, upgrade, and monitor one kube-scheduler deployment instead of maintaining multiple custom scheduler deployments.
+
+How Scheduler Profiles Work
+
+You define profiles inside a KubeSchedulerConfiguration file, and Pods opt into a specific profile by setting spec.schedulerName.
+
+1. Configure Profiles in KubeSchedulerConfiguration
+
+Each profile has a unique schedulerName and its own plugins and pluginConfig sections. Every profile inherits default Kubernetes plugins unless you explicitly disable them.
+
+apiVersion: kubescheduler.config.k8s.io/v1
+kind: KubeSchedulerConfiguration
+profiles:
+  # Profile 1: Default behavior (spreads workloads evenly)
+  - schedulerName: default-scheduler
+
+  # Profile 2: Bin-packing profile for batch/CI jobs
+  - schedulerName: bin-packing-scheduler
+    plugins:
+      score:
+        disabled:
+          - name: NodeResourcesBalancedAllocation
+        enabled:
+          - name: NodeResourcesFit
+            weight: 5
+    pluginConfig:
+      - name: NodeResourcesFit
+        args:
+          scoringStrategy:
+            type: MostAllocated # Prefers nodes with highest resource usage
+
+
+
+2. Pass the Configuration to kube-scheduler
+
+Start the kube-scheduler binary (or edit /etc/kubernetes/manifests/kube-scheduler.yaml in kubeadm clusters) with the --config flag pointing to your configuration file.
+
+3. Target a Profile in Your Pod Spec
+
+Assign a Pod to a specific profile using the spec.schedulerName field. If omitted, Kubernetes automatically uses default-scheduler.
+
+apiVersion: v1
+kind: Pod
+metadata:
+  name: batch-worker
+spec:
+  schedulerName: bin-packing-scheduler # Routes Pod to Profile 2
+  containers:
+    - name: worker
+      image: busybox
+      command: ["sleep", "3600"]
+
+
+Important Constraints to Know
+
+• Shared QueueSort: All profiles within the same scheduler instance share a single scheduling queue. Therefore, every profile must use the exact same QueueSort plugin configuration.
+• Default Profile Requirement: If you define custom profiles, make sure to include an entry for default-scheduler (even with empty settings), or standard Pods without a schedulerName will remain Pending.

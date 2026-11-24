@@ -1,0 +1,47 @@
+In Kubernetes, API Groups are logical collections of related REST API paths and resource types (like Pod, Deployment, or Role) that make it easier to extend and evolve the Kubernetes API independently.
+Instead of placing every resource into a single flat list, Kubernetes organizes them into distinct categories based on their function.
+
+Categories of API Groups
+
+• The Core (Legacy) Group: This group contains foundational Kubernetes resources such as Pods, Services, Nodes, ConfigMaps, and Namespaces. It has no group name in its URL path (/api/v1) and is represented as an empty string ("") in manifests and RBAC rules.
+• Named API Groups: Newer and more specialized features are organized into named groups under the /apis/$GROUP_NAME/$VERSION path. Common examples include:
+	• apps: Workloads like Deployment, StatefulSet, and DaemonSet (apps/v1).
+	• batch: Short-lived tasks like Job and CronJob (batch/v1).
+	• networking.k8s.io: Network rules like Ingress and NetworkPolicy (networking.k8s.io/v1).
+	• rbac.authorization.k8s.io: Permissions like Role and ClusterRole (rbac.authorization.k8s.io/v1).
+	• coordination.k8s.io: Distributed locking resources like Lease (coordination.k8s.io/v1).
+
+Why API Groups Exist
+
+• Independent Versioning: Different groups can mature at different paces (v1alpha1, v1beta1, v1) without breaking stable resources in other groups.
+• Granular Access Control (RBAC): Administrators can grant permissions to users or service accounts scoped specifically to an API group and resource type.
+• Extensibility: Developers can add Custom Resource Definitions (CRDs) under their own custom API group names (e.g., cert-manager.io) without colliding with built-in Kubernetes types.
+
+How They Appear in Manifests and RBAC
+
+In a Kubernetes YAML manifest, the apiVersion field combines the API Group and the Version (<group>/<version>):
+yaml
+apiVersion: apps/v1    # 'apps' is the API group, 'v1' is the version
+kind: Deployment
+Use code with caution.
+In RBAC rules, you specify the group name directly under apiGroups:
+yaml
+rules:
+- apiGroups: [""]      # Empty string refers to the Core API group
+  resources: ["pods"]
+  verbs: ["get", "list"]
+- apiGroups: ["apps"]  # Named API group
+  resources: ["deployments"]
+  verbs: ["create", "update"]
+Use code with caution.
+
+Useful Commands
+
+You can inspect all API groups and resources available in your cluster using kubectl:
+bash
+# List all available API versions (group/version pairs)
+kubectl api-versions
+
+# List all resource types along with their shortnames, API group, and namespaced scope
+kubectl api-resources
+Use code with caution.

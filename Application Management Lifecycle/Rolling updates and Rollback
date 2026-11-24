@@ -1,0 +1,34 @@
+Rollout and versioning in a deployment
+
+when you first create a deployment it triggers a rollout 
+a new rollout creates a new replicaset, which is recorded as a new deployment revision(revision1)
+in future when application is upgraded(container version upgraded), a new rollout is triggered and a new deployment revision is created named revision2
+
+this revisions help track of the changes made to our deployment and enables us to rollback to previous version of deployment if necessary 
+
+you can see the status of rollout by running the command 
+kubectl rollout status deployment/deployment_name
+
+to see the revisions and history of rollout 
+kubectl rollout history deployment/deployment_name
+
+--------------------------------------------------------------------------
+
+Deployment strategy
+
+say you have 5 replicas of web application instance deployed 
+
+1)recreate strategy
+one way to upgrade these replicas to newer version is to destroy all of these and then create newer version of application instances(pods)
+
+    1)destroy 5 running pods
+    2) create new upgraded 5 pods with 
+during this time the application is down and cannot be accessible when we delete the older versions till the newer versions are ready
+
+#this is not the default deployment strategy
+
+2) Rolling update
+
+we do not destroy all of them at once, instead we take down older versions and bring up newer versions one by one 
+this way the application never goes down and upgrade is seamless
+this is the default deployment strategy if you nto specify the any particular stragtegy

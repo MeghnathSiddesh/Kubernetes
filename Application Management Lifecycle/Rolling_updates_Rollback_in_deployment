@@ -1,0 +1,181 @@
+In Kubernetes, a rollout is the controlled process of deploying changes to a workload—such as updating an application's container image, environment variables, or configuration—without disrupting service. It applies to stateful and stateless controllers including Deployments, DaemonSets, and StatefulSets.
+
+
+How a Rollout Works
+
+A new rollout is triggered whenever you modify a workload's Pod template (the .spec.template section in its configuration).
+
+• ReplicaSet Management. For Deployments, Kubernetes creates a brand-new ReplicaSet to spin up Pods with the updated specification while gradually scaling down the old ReplicaSet.
+• Revision History. Kubernetes keeps old ReplicaSets scaled to zero rather than deleting them, assigning each rollout a numbered revision. By default, it retains the last 10 revisions so you can quickly revert if something breaks.
+• Health Verification. During a rollout, Kubernetes monitors readiness probes on new Pods to ensure they are healthy and accepting traffic before terminating old Pods.
+
+------------------
+
+A Kubernetes Deployment rollout is the managed process of updating an application to a new version (or scaling/configuring it) without downtime, using ReplicaSets to gradually replace old pods with new ones.
+
+When you modify a Deployment's Pod template (such as updating the container image, environment variables, or labels), Kubernetes triggers a new rollout and creates a new Revision.
+
+
+1. How a Rollout Works Under the Hood
+
+A Deployment does not manage Pods directly; it manages ReplicaSets, which in turn manage Pods.
+
+1. Initial State: You create Deployment v1. It creates ReplicaSet A with 3 Pods running app:1.0.
+2. Triggering a Rollout: You update the image to app:2.0 in deployment spec.template and apply it.
+3. New ReplicaSet: The Deployment creates ReplicaSet B and begins scaling it up while scaling ReplicaSet A down, following your configured update strategy.
+4. Completion: Once ReplicaSet B reaches 3 healthy Pods and ReplicaSet A hits 0 Pods, the rollout finishes. ReplicaSet A is kept at 0 replicas so you can easily roll back to it later.
+
+
+2. Rollout Strategies
+
+Kubernetes supports two deployment strategies defined under .spec.strategy.type:
+
+
+  a. RollingUpdate (Default): Gradually replaces old Pods with new ones in batches.	No Downtime needed and it is used in Standard stateless web apps and microservices.
+  
+  b. Recreate: Terminates all existing Pods before creating new ones. downtime is needed and this is ues for Apps that cannot run two versions simultaneously (e.g., locked database schemas or shared single-access storage).
+
+
+3. YAML Example
+
+Here is a Deployment manifest configured with explicit rolling update controls and health probes (which ensure Kubernetes waits for new Pods to be healthy before killing old ones):
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web-app
+spec:
+  replicas: 4
+  revisionHistoryLimit: 5 # Keeps 5 old ReplicaSets for rollbacks
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1         # Allows up to 5 Pods temporarily (4 + 1)
+      maxUnavailable: 1   # Ensures at least 3 Pods are always serving traffic (4 - 1)
+  selector:
+    matchLabels:
+      app: web-app
+  template:
+    metadata:
+      labels:
+        app: web-app
+    spec:
+      containers:
+      - name: nginx
+        image: nginx:1.25
+        ports:
+        - containerPort: 80
+        readinessProbe:   # Crucial: traffic won't route until this passes
+          httpGet:
+            path: /
+            port: 80
+          initialDelaySeconds: 5
+          periodSeconds: 5
+
+(the explanation and other solutions will be there in 2 file)
+
+
+4. Step-by-Step Practical Example (kubectl rollout)
+    
+Step 1: Create the Deployment
+    kubectl apply -f deployment.yaml
+
+
+Step 2: Trigger a Rollout (Update the Image)
+
+#Updating the container image triggers a new rollout:
+    kubectl set image deployment/web-app nginx=nginx:1.27 --record
+(Note: You can also trigger a rollout by editing the YAML and running kubectl apply -f deployment.yaml.)
+
+
+Step 3: Monitor the Rollout Status
+
+#Watch the rollout progress in real time until all Pods are updated:
+    kubectl rollout status deployment/web-app
+
+
+Step 4: Check Rollout History
+
+#View all saved revisions of the Deployment:
+    kubectl rollout history deployment/web-app
+
+#To inspect a specific revision's configuration:
+    kubectl rollout history deployment/web-app --revision=2
+
+#To roll back a Kubernetes Deployment to a specific version from its rollout history, use the kubectl rollout undo command with the --to-revision flag.
+
+kubectl rollout undo deployment/web-app --to-revision=2
+#rollback to revision2
+Monitor the Rollback Progress
+kubectl rollout status deployment/web-app
+
+
+
+#to see old and new replicasets
+    kubectl get replicasets
+
+#here you will see the old replicaset it still there and not deleted, but there are no active pods running in it
+
+#to undo the deployment 
+    kubectl rollout undo deployment deployment_name
+#the deployment will then destroys all the pods in new replicaset and brings the old replicaset pods back running as per the deployment strategy mentioned
+
+--------
+
+annotate the change cause for deployment, • so the CHANGE-CAUSE column isn't <none>, making it easy to identify which revision holds which version.
+
+By default, when you run :kubectl rollout history deployment/web-app,
+
+ the CHANGE-CAUSE column shows <none> because Kubernetes does not automatically save why a change was made or what image version you deployed.
+
+REVISION  CHANGE-CAUSE
+1         <none>
+2         <none>
+3         <none>
+
+When an outage happens and you need to roll back quickly, seeing <none> forces you to manually inspect every single revision (--revision=1, --revision=2, etc.) to find the right version.
+
+The kubernetes.io/change-cause annotation fixes this by attaching a human-readable note to each revision in your rollout history.
+
+
+How to Use It
+
+
+Method 1: Directly in Your Deployment YAML (Best Practice)
+
+Add the kubernetes.io/change-cause annotation under metadata.annotations in your deployment.yaml every time you update your image:
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web-app
+  annotations:
+    # Update this message whenever you change the image/config
+    kubernetes.io/change-cause: "Deploy nginx:1.26 - fix login bug"
+spec:
+  replicas: 4
+  ...
+
+When you run kubectl apply -f deployment.yaml, Kubernetes automatically copies this annotation onto the new ReplicaSet created for that rollout.
+
+
+Method 2: Using kubectl annotate After Deploying
+
+If you update your image via CLI (kubectl set image), immediately run kubectl annotate to label that revision:
+
+kubectl set image deployment/web-app nginx=nginx:1.26
+kubectl annotate deployment/web-app kubernetes.io/change-cause="Updated to nginx:1.26"
+
+
+The Result
+Now, when you run kubectl rollout history deployment/web-app, you immediately see which revision corresponds to which version:
+REVISION  CHANGE-CAUSE
+1         Initial deployment nginx:1.25
+2         Deploy nginx:1.26 - fix login bug
+3         Deploy nginx:1.27 - broken release
+
+
+
+
+
+
+

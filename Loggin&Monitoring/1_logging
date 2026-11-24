@@ -1,0 +1,32 @@
+logging mechanisms in kubernetes
+
+logging in docker
+
+docker run nginx --image=nginx
+#it will run the image and show all the logs of container
+
+docker run -d nginx --image=nginx
+#runs in detach mode
+
+#to see the container logs
+docker logs -f nginx
+ 
+#-f used to see live log trail
+
+we create a pod using a pod definition file using the image
+
+pod-name: nginx
+
+kubectl apply -f definition.yaml
+
+kubectl logs -f nginx  (pod-name)
+#to see logs of a pod
+#these logs are specific to the container running inside the pod 
+
+#pods can have multiple containers
+# if multiple containers are there in pod, then we must use containername with the command, otherwise it will throw the error
+
+kubectl logs -f nginx nginx1
+
+
+

@@ -1,0 +1,52 @@
+Static Pods are pods managed directly by the kubelet daemon on a specific node, completely bypassing the Kubernetes API server and scheduler. Unlike regular pods, these static pods are not controlled by higher-level objects like ReplicaSet or Deployments or DaemonSets.
+
+
+
+How Static Pods Work
+
+• Local Manifest Files: The kubelet watches a specific local directory on the node's file system (commonly /etc/kubernetes/manifests). When you place a Pod YAML or JSON file there, the kubelet automatically reads it and starts the pod.
+
+• Automatic Restarts: The kubelet continuously monitors the running static pod. If the container crashes, the kubelet restarts it immediately without needing instructions from the control plane.
+
+• Lifecycle Management: You cannot delete or edit a static pod using kubectl delete or kubectl edit. To modify or remove it, you must edit or delete the manifest file directly on the host node.
+
+• Mirror Pods: For visibility, the kubelet automatically creates a read-only "mirror pod" in the Kubernetes API server. This allows you to see the static pod's status when running kubectl get pods, even though the API server cannot control it.
+
+Static Pods vs. Regular Pods
+
+
+Feature             	Static Pods         	                        Regular Pods
+Managed By	            Node's local kubelet	                Kubernetes API Server & Scheduler
+Definition Location 	Local file system on the node	        Stored in etcd via the API Server
+Control via kubectl	    Read-only (cannot delete/edit)	        Full create, read, update, and delete
+Dependencies	        Works even if control plane is down	    Requires a healthy control plane
+
+
+Common Use Cases
+
+• Bootstrapping the Control Plane: Tools like kubeadm use static pods to run core Kubernetes components—such as kube-apiserver, kube-scheduler, kube-controller-manager, and etcd—on control plane nodes. Because these components run as static pods, they can start up before the API server itself exists.
+
+• Node-Level Infrastructure: They are useful for running critical node-specific daemons or monitoring agents that must stay alive regardless of control plane connectivity.
+
+
+
+
+----------------------------
+
+When a static pod crashes, the kubelet does not delete and recreate the pod object; instead, it only restarts the crashed container inside the existing pod.
+
+Here is what actually happens under the hood:
+
+• Pod Object Stays Intact: The pod itself is just a wrapper (a sandbox with an IP address, shared network, and storage volumes). The kubelet keeps this wrapper alive, so the pod keeps its exact same name, UID, and IP address.
+
+• Container Gets Replaced: Inside the pod, the container runtime (like containerd) stops the dead container and starts a brand-new container from the original image. Any data written inside the container's temporary filesystem is lost, just like restarting a container in Docker.
+
+• Restart Counter Increases: Because the pod itself was never deleted, you will see the RESTARTS count go up by 1 when you run kubectl get pods.
+
+• Backoff Delay: If the container keeps crashing repeatedly, the kubelet applies an exponential backoff delay (CrashLoopBackOff)—waiting 10s, 20s, 40s, up to 5 minutes between restart attempts.
+
+When Does the Pod Actually Get Recreated?
+
+The kubelet will only delete and recreate the entire static pod if you modify the static pod's YAML manifest file on the node (for example, changing the container image version or environment variables). In that case, the kubelet tears down the old pod completely and spins up a new one with a new IP address and UID.
+
+----------------

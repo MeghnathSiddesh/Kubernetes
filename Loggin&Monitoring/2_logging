@@ -1,0 +1,44 @@
+Logging in Kubernetes works by writing container output to standard streams (stdout and stderr), which the container runtime captures and stores as log files on the host node. Because Kubernetes does not provide a built-in, permanent central storage solution for logs, production clusters rely on log-forwarding agents to ship those node logs to an external backend before Pods are deleted or rescheduled.
+
+1. Basic Container Logging (Node-Level)
+
+At the lowest level, logging follows the Twelve-Factor App methodology where applications treat logs as event streams rather than managing local log files themselves.
+• Standard Streams (stdout/stderr): Applications write all log messages directly to standard output and standard error instead of writing to files inside the container filesystem.
+• Container Runtime Capture: The container runtime (such as containerd or CRI-O) intercepts these streams and writes them in JSON or CRI format to /var/log/containers/ on the worker node.
+• Log Rotation: The kubelet manages log rotation on the node (via settings like containerLogMaxSize and containerLogMaxFiles) so log files do not fill up the node's disk.
+• Viewing Logs: You inspect these logs on demand using kubectl logs <pod-name> (or kubectl logs <pod-name> --previous for a crashed container).
+
+2. Cluster-Level Logging Architectures
+
+Because node logs are ephemeral and vanish when a Pod is evicted or a node is terminated, Kubernetes supports three main patterns to persist logs centrally.
+
+Pattern A: Node-Level Logging Agent (Most Common)
+
+You deploy a logging agent (like Fluent Bit, Vector, or Promtail) as a DaemonSet so one collector Pod runs on every node in the cluster.
+• How it works: The DaemonSet mounts the host's /var/log/containers directory, tails all container log files, enriches them with Kubernetes metadata (Pod name, namespace, labels), and forwards them to a central store.
+• Pros: Minimal resource overhead and requires zero changes to application code.
+
+Pattern B: Sidecar Container Pattern
+
+When an application cannot write to stdout/stderr (for example, legacy software that writes to /var/log/app.log or separates access and error logs), you run a secondary sidecar container inside the same Pod.
+• Streaming Sidecar: The sidecar mounts a shared emptyDir volume with the main app, tails the log file, and prints it to its own stdout so the node-level agent can pick it up.
+• Direct-Push Sidecar: The sidecar runs a lightweight shipper inside the Pod that sends logs directly to the central logging backend.
+
+Pattern C: Direct Application Push
+
+The application uses a logging library or SDK to send logs directly over the network to a central backend (such as Elasticsearch or Datadog) without touching the node's filesystem.
+• Trade-off: This bypasses Kubernetes logging infrastructure completely and adds network retry logic and overhead directly into your application code.
+
+3. Control Plane & System Component Logs
+
+Beyond your application Pods, Kubernetes components themselves generate logs that are critical for cluster troubleshooting.
+• Systemd Services: Components running directly on the host OS, such as kubelet and containerd, write logs to the Linux systemd journal (journalctl -u kubelet).
+• Control Plane Pods: Components running as static Pods—such as kube-apiserver, kube-scheduler, and kube-controller-manager—write their logs to /var/log/containers/ on control plane nodes, just like regular Pods.
+• Audit Logs: The kube-apiserver can be configured with an audit policy to record chronological security events (who accessed what API resource and when) to a dedicated audit log file or webhook.
+
+Common Logging Stacks
+
+Once collected from nodes, logs are typically stored and queried using one of these popular stacks:
+• PLG / LGTM Stack: Promtail (or Alloy) + Grafana Loki + Grafana (lightweight, indexes only metadata labels rather than full log text).
+• EFK / ELK Stack: Fluent Bit / Logstash + Elasticsearch + Kibana (powerful full-text search, higher storage and RAM footprint).
+• OpenTelemetry Collector: Vendor-neutral collector that routes logs, metrics, and traces to any backend.

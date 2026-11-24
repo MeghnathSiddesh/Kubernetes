@@ -1,0 +1,88 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web-app
+spec:
+  replicas: 4
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1        #this ensures that kubernetes will try to bring 5 pods running when rollout
+      maxUnavailable: 0  # 1. Never terminate an old pod until the new pod is Ready
+  selector:
+    matchLabels:
+      app: web-app
+  template:
+    metadata:
+      labels:
+        app: web-app
+    spec:
+      # 2. Total time allowed for existing users to finish their sessions (e.g., 15 mins) 
+      terminationGracePeriodSeconds: 900
+      containers:
+      - name: nginx
+        image: nginx:1.25
+        ports:
+        - containerPort: 80
+        readinessProbe:
+          httpGet:
+            path: /
+            port: 80
+          initialDelaySeconds: 5
+          periodSeconds: 5
+        lifecycle:
+          preStop:
+            exec:
+              # 3. Wait 30s for ALB to stop sending NEW traffic, then gracefully drain NGINX
+              command: ["/bin/sh", "-c", "sleep 30 && /usr/sbin/nginx -s quit"]
+
+# lifecycle:
+#           preStop:
+#             exec:
+#               # 3. Wait 30s for ALB to stop sending NEW traffic, then gracefully drain NGINX
+#               command: ["/bin/sh", "-c", "sleep 30 && /usr/sbin/nginx -s quit"]
+
+
+This block is a Kubernetes Container Lifecycle Hook (preStop) that delays the termination of your container and ensures a clean, graceful shutdown of NGINX.
+Without this hook, Kubernetes kills containers too fast for external load balancers (like your AWS ALB) to react, causing dropped connections and 502 Bad Gateway errors for active users.
+
+
+Breaking Down the Syntax
+
+• lifecycle: Tells Kubernetes to run custom actions at specific moments in a container's life (postStart when it boots, or preStop right before it dies).
+• preStop: Executes immediately when a pod enters the Terminating state, blocking Kubernetes from sending the normal shutdown signal (SIGTERM) until this hook finishes.
+• exec: Runs a shell command directly inside the running container (similar to docker exec).
+• command: ["/bin/sh", "-c", "sleep 30 && /usr/sbin/nginx -s quit"] Runs two commands back-to-back inside a shell:
+	1. sleep 30: Pauses execution for 30 seconds while keeping NGINX alive and serving traffic normally.
+	2. && /usr/sbin/nginx -s quit: Immediately after the 30 seconds end, tells NGINX to perform a graceful shutdown instead of an abrupt stop.
+
+How It Works Step-by-Step in Your ALB Environment
+
+
+1. The Race Condition Problem (Why you need sleep 30)
+
+When Kubernetes decides to delete a pod (during a rolling update or scale-down), two independent processes happen in parallel:
+• Path A (Network): Kubernetes removes the pod's IP from Endpoints → AWS Load Balancer Controller sees the change → calls AWS API (DeregisterTargets) → ALB updates its routing tables across availability zones. This takes 5 to 20 seconds.
+• Path B (Container): Kubernetes immediately sends SIGTERM to NGINX, which shuts down in less than 1 second.
+The Result without preStop: For 5 to 20 seconds, NGINX is already dead, while the ALB still thinks the pod is healthy and keeps sending live user traffic to a dead IP—causing 502 Bad Gateway errors.
+
+2. How sleep 30 Solves the Race Condition
+
+• At T = 0s, Kubernetes marks the pod Terminating, removes its IP from Endpoints, and triggers preStop.
+• From T = 0s to T = 30s, sleep 30 holds the container open. NGINX stays 100% online and continues serving any straggler requests the ALB sends while AWS finishes deregistering the pod's IP.
+• By T = ~20s, the ALB has completely stopped sending new connections to this pod.
+
+3. How /usr/sbin/nginx -s quit Protects Existing Users
+
+• At T = 30s, sleep 30 finishes and executes nginx -s quit (which sends a SIGQUIT signal to the NGINX master process).
+• Unlike nginx -s stop (which cuts off everyone instantly), nginx -s quit tells NGINX to:
+	1. Close its listening sockets (accept zero new connections).
+	2. Keep all currently open worker connections alive until those active users finish their downloads, API calls, or sessions.
+• Once the very last active user disconnects, the NGINX master process exits cleanly (exit code 0), and the pod disappears.
+
+Important Timing Rules to Watch Out For
+
+• The terminationGracePeriodSeconds Clock Starts at T = 0s: The preStop hook does not get extra time on top of terminationGracePeriodSeconds. If terminationGracePeriodSeconds is 900 and sleep takes 30 seconds, NGINX has 870 seconds left to finish draining active users before Kubernetes sends a hard SIGKILL.
+• Default 30-Second Trap: By default in Kubernetes, terminationGracePeriodSeconds is 30. If you use sleep 30 without increasing terminationGracePeriodSeconds (e.g., to 900), Kubernetes will run out of time right as sleep 30 finishes and forcefully kill NGINX with SIGKILL, defeating the graceful drain.
+

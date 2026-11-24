@@ -1,0 +1,66 @@
+A Readiness Probe is a health check that Kubernetes uses to know when a container is ready to accept live user traffic.
+Even if a container is running (Running state), the application inside it might still be booting up, loading large files into memory, or establishing database connections. The readiness probe acts as a traffic gatekeeper so users never hit an unready pod.
+
+How It Works in Your Environment (Step-by-Step)
+
+When a new pod is created in your Kubernetes cluster behind an AWS ALB, the following happens:
+
+1. Pod Starts as NotReady
+
+• Kubernetes schedules the pod onto a worker node and starts the container.
+• Because you defined a readinessProbe, Kubernetes immediately marks the pod's condition as Ready: False.
+• Crucial Effect: Kubernetes excludes this pod's IP address from the Endpoints (or EndpointSlice) object of your Kubernetes Service. Because the IP is not in the Endpoints list, neither kube-proxy nor the AWS Load Balancer Controller registers this pod with the ALB yet.
+
+(if you do not define readiness probe, kubernetes will immediately set Ready:true right after the pod is running )
+
+
+2. The kubelet Executes the Probe
+
+The kubelet (the Kubernetes agent running on the worker node) runs your configured check locally against the container:
+
+readinessProbe:
+  httpGet:
+    path: /
+    port: 80
+  initialDelaySeconds: 5   # Wait 5s after container starts before first check
+  periodSeconds: 5         # Run the check every 5 seconds
+  timeoutSeconds: 1        # Fail if no response within 1 second (default)
+  successThreshold: 1      # 1 pass marks it Ready (default)
+  failureThreshold: 3      # 3 consecutive failures marks it NotReady (default)
+
+
+3. Passing the Probe (Ready: True)
+
+• Once nginx responds with an HTTP status code between 200 and 399 on path: /, the kubelet reports the pod as Ready: True.
+• Kubernetes adds the pod's IP address to the Service's Endpoints.
+• In an AWS EKS/ALB environment:
+	1. The AWS Load Balancer Controller sees the new IP in the Endpoints and calls the AWS API (RegisterTargets) to add the pod IP to your ALB Target Group.
+	2. The ALB runs its own Target Group health check (which takes a few seconds).
+	3. Once the ALB health check passes, the ALB begins routing live user traffic to the pod.
+
+
+4. Runtime Protection (What happens after deployment?)
+
+The readiness probe does not stop after startup—it runs continuously every 5 seconds for the entire life of the pod.
+• If your pod gets temporarily overloaded, loses connection to a database, or runs out of worker threads, the probe will fail 3 times (failureThreshold: 3).
+• Kubernetes flips the pod back to Ready: False and removes it from the ALB without restarting the container.
+• Once the pod recovers and passes the probe again, Kubernetes puts it back into rotation automatically.
+
+
+Readiness Probe vs. Liveness Probe (Don't Mix Them Up)
+
+
+Feature	                            Readiness Probe                         	Liveness Probe
+Question it answers	  "Can this pod handle user traffic right now?"	  "Is this app alive, or is it frozen/deadlocked?"
+
+Action on failure	Removes pod IP from Service / ALB (stops traffic)	Kills and restarts the container
+
+Stateful App Impact	:
+Safe: Protects users from errors while keeping existing sessions alive	(Readiness Probe)
+Destructive: Wipes in-memory sessions when the container restarts (Liveness Probe)
+
+
+Best Practice for Stateful Apps
+
+Avoid pointing your readinessProbe at / if / serves a heavy webpage or static file. Instead, create a lightweight dedicated endpoint like /healthz or /ready that checks if your app's internal state/dependencies are initialized, and do not let it fail just because the server is busy with active users (otherwise, Kubernetes will pull a busy stateful pod out of the ALB while users are still interacting with it).
+

@@ -1,0 +1,110 @@
+A ConfigMap is a Kubernetes API object used to store non-confidential configuration data in key-value pairs. It allows you to separate environment-specific configuration from your container images, making your applications portable across development, staging, and production environments without rebuilding images.
+
+Why Use a ConfigMap?
+
+• Decoupling Code and Config: You can change feature flags, database URLs, or scheduler settings (like your my-scheduler-config.yaml) without modifying or rebuilding your Docker image.
+• Environment Portability: The exact same container image can run in Dev and Prod by simply mounting a different ConfigMap in each cluster.
+• Centralized Management: Multiple Pods can share a single ConfigMap, making updates easier to manage.
+
+ConfigMap vs. Secret
+
+• ConfigMap: Stores plain-text, non-sensitive data (e.g., configuration files, ports, log levels). Anyone with read access to the ConfigMap can view the raw text.
+• Secret: Stores sensitive data (e.g., passwords, API tokens, TLS certificates) encoded in Base64 and supports encryption at rest.
+
+How to Create a ConfigMap
+
+
+1. Declaratively (Using a YAML Manifest)
+
+You define key-value pairs under the data field. You can store simple single-line values or entire multi-line configuration files using the | block scalar.
+yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: my-scheduler-config
+  namespace: kube-system
+data:
+  # Simple key-value pair
+  LOG_LEVEL: "info"
+  
+  # Multi-line file content
+  my-scheduler-config.yaml: |
+    apiVersion: kubescheduler.config.k8s.io/v1
+    kind: KubeSchedulerConfiguration
+    profiles:
+      - schedulerName: my-scheduler
+    leaderElection:
+      leaderElect: true
+      resourceNamespace: kube-system
+      resourceName: lock-object-my-scheduler
+Use code with caution.
+
+2. Imperatively (Using kubectl)
+
+You can generate a ConfigMap directly from literal values or local files:
+bash
+# From a local file (great for your scheduler config)
+kubectl create configmap my-scheduler-config --from-file=my-scheduler-config.yaml -n kube-system
+
+# From literal key-value pairs
+kubectl create configmap app-settings --from-literal=LOG_LEVEL=debug --from-literal=MAX_RETRIES=3
+Use code with caution.
+
+4 Ways Pods Consume a ConfigMap
+
+
+1. Mounted as Files in a Volume (Most Common for Config Files)
+
+Kubernetes creates a file for each key inside the specified container path. This is how your custom scheduler reads my-scheduler-config.yaml.
+yaml
+apiVersion: v1
+kind: Pod
+metadata:
+  name: my-scheduler-pod
+spec:
+  containers:
+  - name: kube-scheduler
+    image: registry.k8s.io/kube-scheduler:v1.31.0
+    args:
+      - --config=/etc/kubernetes/scheduler/my-scheduler-config.yaml
+    volumeMounts:
+    - name: config-volume
+      mountPath: /etc/kubernetes/scheduler  # Directory inside container
+  volumes:
+  - name: config-volume
+    configMap:
+      name: my-scheduler-config              # Name of the ConfigMap
+Use code with caution.
+
+2. Individual Environment Variables (valueFrom)
+
+Injects specific keys as environment variables inside the container.
+yaml
+env:
+  - name: APP_LOG_LEVEL
+    valueFrom:
+      configMapKeyRef:
+        name: app-settings
+        key: LOG_LEVEL
+Use code with caution.
+
+3. All Keys as Environment Variables (envFrom)
+
+Injects every key-value pair in the ConfigMap as environment variables at once.
+yaml
+envFrom:
+  - configMapRef:
+      name: app-settings
+Use code with caution.
+
+4. Command-Line Arguments
+
+Once injected as an environment variable, you can pass it into the container's command or args using $(VAR_NAME).
+
+Important Behaviors & Limitations
+
+• Size Limit: A ConfigMap cannot exceed 1 MiB. For larger datasets, use a PersistentVolume or external storage.
+• Live Updates (Volumes vs. Env Vars):
+	• Mounted Volumes: When you update a ConfigMap, Kubernetes automatically updates the mounted files inside running Pods within ~60 seconds (unless subPath is used). However, the application itself must watch the file or restart to pick up the new settings.
+	• Environment Variables: Env vars are never updated dynamically in a running container; you must restart the Pod to apply changes.
+• Immutable ConfigMaps: Adding immutable: true at the top level of a ConfigMap prevents accidental edits and reduces load on the Kubernetes API server because kubelet stops watching it for changes.

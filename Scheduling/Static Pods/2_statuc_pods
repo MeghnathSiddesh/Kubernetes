@@ -1,0 +1,88 @@
+A PriorityClass in Kubernetes is a non-namespaced cluster-level object that defines a mapping between a priority class name and an integer value. This value tells the Kubernetes scheduler how important a Pod is compared to other Pods, determining scheduling order and eviction (preemption) behavior when cluster resources run low.
+
+
+How PriorityClass Works
+
+Kubernetes uses priority values in two primary ways to manage workloads efficiently:
+
+• Scheduling Queue Order: When multiple Pods are waiting to be scheduled, the scheduler sorts them in descending order based on their priority value. Pods with higher values are placed at the front of the queue and scheduled first.
+
+• Preemption (Eviction): If a high-priority Pod cannot be scheduled because no node has enough free CPU or memory, the scheduler can evict (terminate) lower-priority Pods from a node to free up space for the high-priority Pod.
+
+• Non-Preempting Option: You can set preemptionPolicy: Never on a PriorityClass so that a Pod gets placed ahead in the scheduling queue without evicting currently running lower-priority Pods.
+
+---------------------------------------
+Priority Value Rules & Built-in Classes
+
+Priority values are 32-bit integers. The higher the number, the higher the priority.
+
+• User-Defined Range: Administrators can assign any value up to 1,000,000,000 (one billion) for custom workloads. Negative numbers are also allowed for batch jobs or low-importance tasks.
+
+• System-Reserved Range: Values above one billion are reserved exclusively for critical Kubernetes system components so they are never evicted by user workloads.
+
+----------------------------------------
+Built-in PriorityClass	Integer Value	Purpose
+system-cluster-critical	2000000000	Essential cluster-wide add-ons like CoreDNS or metrics-server.
+system-node-critical	2000001000	Vital node-level components like kube-proxy or CNI network plugins.
+
+
+Creating and Using a PriorityClass
+
+Setting up priorities involves creating the PriorityClass object and referencing its name inside a Pod's specification.
+
+1. Define the PriorityClass
+
+Create a YAML manifest for your custom priority level:
+
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: high-priority-apps
+value: 100000
+globalDefault: false
+preemptionPolicy: PreemptLowerPriority
+description: "Used for mission-critical production services."
+
+• value: The integer weight assigned to this class.
+• globalDefault: If set to true, any Pod created without a priorityClassName automatically receives this priority. Only one PriorityClass in the cluster can be the global default.
+• preemptionPolicy: Defaults to PreemptLowerPriority, or can be set to Never.
+
+2. Assign it to a Pod
+
+Reference the priorityClassName under the spec section of a Pod or Deployment template:
+
+apiVersion: v1
+kind: Pod
+metadata:
+  name: payment-service
+spec:
+  priorityClassName: high-priority-apps
+  containers:
+  - name: payment-container
+    image: nginx:latest
+
+
+if globalDefault: false in priorityclass and a Pod created without a priorityClassName falls back to the cluster's default behavior:
+• Priority Value: The Pod gets a priority of 0 (unless another PriorityClass in your cluster has globalDefault: true).
+• Preemption Policy: With a priority of 0 and no class assigned, the Pod defaults to PreemptLowerPriority. It can still evict Pods that have negative priority values (like -100), though it cannot evict other Pods at priority 0.
+
+if globalDefault: true, every new Pod created without a priorityClassName would automatically inherit the entire configuration of the priorityclass that have globalDefault: true :
+
+• PriorityClass Name: high-priority-apps
+• Priority Value: 100000
+• Preemption Policy: PreemptLowerPriority
+
+ 
+
+Best Practices & Caveats
+
+• Pod Disruption Budgets (PDBs): Preemption respects PDBs on a best-effort basis, meaning the scheduler tries not to violate a PDB when evicting lower-priority Pods, though it will still evict them if no other nodes are viable.
+
+• Resource Quotas: To prevent developers from abusing high-priority classes and starving the cluster, administrators often combine PriorityClass with ResourceQuota scopes to limit how many high-priority Pods can run in a given namespace.
+
+• Graceful Termination: When a Pod is preempted, it is given its standard terminationGracePeriodSeconds to shut down cleanly before the high-priority Pod starts.
+
+"""
+combine PriorityClass with ResourceQuota scopes
+
+"""

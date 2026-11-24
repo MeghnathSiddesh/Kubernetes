@@ -1,0 +1,30 @@
+In Kubernetes, a Lease is a lightweight resource object (from the coordination.k8s.io/v1 API group) used to coordinate distributed components, primarily for leader election and node heartbeats.
+It acts like a temporary lock or time-bound claim that a component must regularly renew to prove it is still alive and active.
+
+Primary Uses of Leases
+
+• Node Heartbeats: Every node in a cluster has a corresponding Lease object in the kube-node-lease namespace. The kubelet updates this object periodically (by default, every 10 seconds) to inform the control plane that the node is healthy, reducing the load on the API server compared to sending full Node status updates.
+• Leader Election: When running multiple replicas of critical control plane components (like kube-scheduler or kube-controller-manager) or custom operators, only one instance should act at a time to prevent conflicts. All replicas compete to acquire and periodically renew a Lease object; whoever holds it is the active leader, and if it fails to renew, another replica takes over.
+
+Key Fields in a Lease Spec
+
+A Lease resource is intentionally minimal to keep API updates fast and low-overhead. Its .spec typically contains:
+• holderIdentity: The unique identifier (such as pod name or node name) of the component currently holding the lease.
+• leaseDurationSeconds: The duration (in seconds) that a candidate must wait after renewTime before it can acquire the lease if the current holder stops renewing.
+• acquireTime: The timestamp when the current holder first acquired the lease.
+• renewTime: The timestamp when the current holder last updated the lease.
+• leaseTransitions: A counter tracking how many times the lease has changed hands between different holders.
+
+Useful Commands
+
+You can inspect leases in your cluster using standard kubectl commands:
+bash
+# View node heartbeat leases
+kubectl get leases -n kube-node-lease
+
+# View control plane leader election leases
+kubectl get leases -n kube-system
+
+# Inspect details of a specific lease
+kubectl describe lease kube-scheduler -n kube-system
+Use code with caution.

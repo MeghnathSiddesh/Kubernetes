@@ -1,0 +1,160 @@
+lets say we have pod p1, having
+
+priorityClassName: high-priority
+resources:
+  requests: 
+    memory: "1Gi"
+    cpu: 10
+#the above is the requirement and the pod is waiting to be scheduled
+
+#along with p1, we have p2, p3, p4 as well and they are waiting to be scheduled
+
+first thing when these pods are created, the pods end up in scheduling queue
+this is where pods waiting to be scheduled
+
+at this stage the pods are sorted based on the priority defined in the pods
+"""
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: high-priority
+value: 1000000000
+globaldefault: false
+"""
+
+since have p1 have highest priority(due priorityClassName), p1 get into beginneing of queue to be scheduled first. and so that sorting happens in scheduling phase 
+
+The Kubernetes scheduler (kube-scheduler) assigns a newly created Pod to a suitable Node through a two-phase scheduling cycle followed by a binding cycle. It watches the API server for Pods with an empty spec.nodeName field, finds the best available Node, and updates the Pod's definition so the kubelet on that Node can run it.
+
+
+All these operations are achedive through certain plugins
+--
+Phase 0: Queuing & Pre-Scheduling
+
+Before the core scheduling cycle begins, the Pod enters the scheduler's internal queue.
+• Active Queue: Pods ready to be scheduled immediately sit here.
+• Backoff Queue: Pods that recently failed to schedule wait here for a short exponential delay before retrying.
+• Unschedulable Queue: Pods that cannot fit on any node (due to missing resources or unmet rules) wait here until a cluster change occurs, such as a new node joining or another pod deleting.
+• PreFilter: Once popped from the Active Queue, the scheduler checks basic Pod preconditions (like whether required PersistentVolumes exist) before inspecting individual nodes.
+
+plugins: prioritySort
+while in scheduling queue, it is prioritySort that sorts pods based on priority configured on the pods
+---------------
+(now the pod is set in the priority queue with its position)
+
+then our pod enters the filtering phase
+this is where the nodes that cannot run the podare filtered out
+
+based on sufficient resource availability, #taints and tolerations, labels etc..
+
+
+Phase 1: Filtering (Finding Feasible Nodes)
+
+In the Filtering phase (historically called Predicates), the scheduler eliminates any node that cannot run the Pod. Only nodes that pass every check move to the next phase.
+
+• Resource Availability (NodeResourcesFit): Checks if the node has enough unallocated CPU, memory, and ephemeral storage to meet the Pod's requests.
+• Taints and Tolerations (TaintToleration): Verifies that the Pod has matching tolerations for any NoSchedule taints applied to the node.
+• Node Selectors & Affinity (NodeAffinity): Ensures the node's labels match the Pod's nodeSelector or requiredDuringSchedulingIgnoredDuringExecution affinity rules.
+• Port Conflicts (NodePorts): Confirms that any specific hostPort requested by the Pod is not already in use on that node.
+• Volume Constraints (VolumeBinding): Checks if the node has access to the required storage volumes and matches the storage zone.
+• Node Health (NodeUnschedulable): Excludes nodes marked as unschedulable (cordoned) or experiencing severe conditions like DiskPressure or MemoryPressure.
+Outcome: If zero nodes pass filtering, the Pod moves to the Unschedulable Queue. If one node passes, it skips Phase 2 and goes straight to Binding.
+
+plugins: 
+NodeResourceFit: this will identify the node that have sufficient resources available required for pods and filters out rest of nodes
+if requirement, cpu=6; scheduler will selects all the nodes with cpu>=6 available
+nodeName: check is a pod have spec.nodeName mentioned with nodename and filters out all other nodes that does not match this name
+nodeUnschedulable: this filters out the nodes that have unschedulable flag set to true
+
+--------------------
+next phase is scoring phase 
+this is where nods are scored with different weights based on the free space it will have after reserving cpu/memory required for that pod among the remaining nodes available
+
+the node that gets highest score will get picked up
+
+
+Phase 2: Scoring (Ranking Feasible Nodes)
+
+In the Scoring phase (historically called Priorities), the scheduler ranks all feasible nodes from Phase 1 to find the best match. Each scoring plugin assigns a score (typically from 0 to 100) to every feasible node, which is then multiplied by a plugin weight.
+
+• Resource Balance (NodeResourcesBalancedAllocation): Prefers nodes that will have a balanced ratio of remaining CPU and memory after placing the Pod, preventing one resource from running out while the other sits idle.
+• Image Locality (ImageLocality): Gives higher scores to nodes that already have the Pod's container images cached locally, speeding up startup time.
+• Preferred Affinity (NodeAffinity & PodAffinity): Adds bonus points to nodes matching preferredDuringSchedulingIgnoredDuringExecution rules.
+• Topology Spread (PodTopologySpread): Rewards nodes that help spread Pod replicas evenly across failure domains like availability zones or racks for high availability.
+• Inter-Pod Anti-Affinity (InterPodAffinity): Penalizes nodes that already run Pods you prefer not to co-locate with.
+Outcome: The scheduler sums the weighted scores for each node. The node with the highest total score wins (ties are broken randomly).
+
+plugins:
+NodeResourceFit: associates score for each node available in this phase, based on the resource available on it and after the pod allocated to it
+node1=cpu available(CU)=10;6-10=4
+node2=cpu available(CU)=12;6-12=6
+node3=cpu available(CU)=6;6-6=0
+
+ImageLocality: it ensures that pod placed on the node already has the image, but if there are no node available, it anyways place the pod to the node that does not have this image of pod
+because it is just a scoring that happens at this stage
+
+the node with this image will get the good score
+based on all plugins score the scheduler will pickup best one
+
+a single plugin can be associated with multiple different plugin
+----------------
+
+next is binding phase
+this is where a pod is finally bound to a node that have highest score 
+
+of these operations are acheived through some plugins
+
+
+
+Phase 3: Binding Cycle (Assigning the Node)
+
+Once the winning node is selected, the scheduler moves from the synchronous Scheduling Cycle to the asynchronous Binding Cycle so it can immediately start scheduling the next Pod in the queue.
+• Reservation (Reserve): The scheduler temporarily reserves the Pod's requested resources in its internal cache for the winning node. This prevents race conditions where two Pods get assigned to the same remaining CPU/RAM simultaneously.
+• PreBind: Performs any prerequisite tasks before final assignment, such as provisioning or attaching a network volume to the node.
+• Bind: The scheduler sends an API Binding request to the kube-apiserver, setting the Pod's spec.nodeName field to the winning node's name.
+• PostBind: Cleans up temporary state and logs events after the binding succeeds.
+
+plugins:
+DefaultBinder: provides the binding mechanism
+
+What Happens Next?
+
+The scheduler's job ends once spec.nodeName is updated in etcd. The kubelet running on the assigned node notices the Pod bound to its name, pulls the container images, sets up networking, and starts the containers.
+
+
+------------------
+
+In the Kubernetes Scheduling Framework, extension points are specific hooks (or stages) during the scheduling lifecycle where custom or built-in plugins can execute code to influence how a Pod is placed on a Node.
+Instead of a rigid, hardcoded scheduling process, Kubernetes exposes these extension points so you can enable, disable, reorder, or write your own Go plugins without modifying the core kube-scheduler binary.
+
+Complete List of Extension Points (In Execution Order)
+
+The scheduling workflow is split into two main cycles: the Scheduling Cycle (synchronous, processes one Pod at a time) and the Binding Cycle (asynchronous, runs concurrently).
+
+1. Queuing & Pre-Filtering
+
+• QueueSort: Defines the sorting function used to order Pods sitting in the scheduling queue (for example, sorting by Pod PriorityClass). Only one QueueSort plugin can be enabled at a time.
+• PreFilter: Pre-processes Pod information or checks cluster-wide conditions before evaluating individual nodes. If a PreFilter plugin returns an error, the scheduling cycle aborts immediately.
+
+2. Filtering (Node Elimination)
+
+• Filter: Evaluates each node individually to filter out those that cannot run the Pod (such as insufficient CPU or unmatching taints). All Filter plugins must pass for a node to be considered feasible.
+• PostFilter: Runs only if zero feasible nodes were found during the Filter phase. This extension point is typically used for Preemption—evicting lower-priority Pods to make room for the incoming Pod.
+
+3. Scoring (Node Ranking)
+
+• PreScore: Performs shared upfront work or generates state data that multiple Score plugins can reuse, avoiding redundant calculations per node.
+• Score: Ranks each feasible node from the Filter phase by assigning an integer score.
+• NormalizeScore: Modifies or scales the raw scores produced by a Score plugin into a standard range (usually 0 to 100) before the scheduler applies plugin weights and sums them up.
+
+4. Resource Reservation
+
+• Reserve: Marks resources as reserved on the winning node inside the scheduler's in-memory cache before the asynchronous binding begins. It has two methods: Reserve (allocates state) and Unreserve (rolls back state if a later step fails).
+
+5. Binding Cycle (Final Assignment)
+
+• Permit: Can approve, deny, or temporarily hold (Wait) a Pod from binding to a node. This is commonly used for gang scheduling, where a batch of Pods must wait until all siblings are ready before any of them bind.
+• PreBind: Executes prerequisite work right before binding, such as provisioning or attaching a cloud persistent volume to the target node.
+• Bind: Performs the actual assignment of the Pod to the Node in the Kubernetes API server. Once one Bind plugin succeeds, remaining Bind plugins are skipped.
+• PostBind: An informational hook called after a Pod is successfully bound, useful for cleanup, metrics, or logging.
+

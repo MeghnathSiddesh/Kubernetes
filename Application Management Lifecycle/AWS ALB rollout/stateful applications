@@ -1,0 +1,74 @@
+A stateless application is a software program that processes each client request independently, without saving any information, context, or session data from previous interactions on the server.
+
+Every request must carry all the data and authentication tokens needed to understand and process it. If the application needs to reference past data or user records, it fetches or stores that information in an external database, cache (such as Redis), or shared storage layer rather than local server memory.
+
+
+Advantages
+
+• Easy Horizontal Scaling: You can add or remove server instances instantly to handle traffic spikes. Load balancers can route a request to any available server.
+
+High Reliability & Resilience: If a server crashes, traffic is simply rerouted to another server with zero downtime or lost session state
+
+-------------------------
+
+i have an ALB routing to backend servers serving stateful applications
+
+now i want to update the server or applications inside it
+
+what is the better approach, without disturbing the current users
+
+
+---
+
+I would choose a Blue/Green deployment with ALB weighted target groups (or target group deregistration draining) for zero-downtime updates to stateful applications.
+Because your servers hold active user sessions in memory or local state, simply rebooting or overwriting files in place will drop connections and break user sessions. Instead, you must keep old sessions pinned to the old version while routing new sessions to the updated version.
+
+1. Best Approach: Blue/Green with Target Group Shifting(in kubernetes it is )
+
+This is the cleanest and safest way to update stateful apps behind an Application Load Balancer (ALB).
+
+• Spin up the "Green" environment: Launch new servers (or a new Auto Scaling Group) with the updated OS and application code, attached to a new Target Group (TG-Green).
+
+• Enable Stickiness: Ensure Session Stickiness (duration-based or app-based cookies) is enabled on both TG-Blue (current) and TG-Green (new).
+
+• Shift traffic gradually via ALB Listener Rules: Modify your ALB listener rule to forward traffic to both target groups using weights (e.g., 90% Blue, 10% Green, eventually moving to 0% Blue, 100% Green).
+
+• Let Blue drain naturally: Existing users keep their stickiness cookie and stay on TG-Blue until their session ends. New users get routed to TG-Green. Once active connections/sessions on TG-Blue drop to zero, terminate the old servers.
+
+2. Alternative: In-Place Rolling Update with Connection Draining
+
+If spinning up a full parallel fleet is too expensive or complex, update your existing servers one by one.
+
+• Increase Deregistration Delay: Set the Target Group's Deregistration Delay (connection draining) high enough to cover your typical user session length (up to the ALB maximum of 3,600 seconds / 1 hour).
+
+• Deregister one server: Remove Server A from the ALB Target Group. The ALB immediately stops sending new users to Server A, while existing users stay connected until the timeout expires or they finish.
+
+• Update and re-register: Once traffic drops off Server A, apply your OS/app updates, run health checks, and register it back into the Target Group. Repeat for Server B, C, etc.
+
+
+Long-Term Architectural Tip
+
+If you update frequently, maintaining local state on servers will always slow you down. Moving session state out of the servers into an external store like Redis (ElastiCache) or DynamoDB makes your backend stateless, allowing instant deployments with zero session loss.
+----------------
+
+AWS Application Load Balancer (ALB) does not forcefully terminate existing connections immediately when you deregister a target server. Instead, it puts the target into a draining state and waits for in-flight requests to complete before closing the connections.
+
+How ALB Connection Draining Works
+
+• Stops New Traffic: As soon as you start deregistration, the ALB stops sending new requests to that target.
+• Waits for In-Flight Requests: Existing connections remain open so active requests can finish normally.
+• Deregistration Delay Timeout: The ALB waits for a configured period—known as the deregistration delay—which defaults to 300 seconds (5 minutes) and can be set between 0 and 3,600 seconds.
+• Forceful Closure After Timeout: Only if requests are still active when the deregistration delay timer expires will the ALB forcefully close the remaining connections and mark the target as unused.
+
+Special Edge Cases
+
+• Deregistration Delay Set to 0: If you explicitly configure the delay to 0 seconds, the ALB closes existing connections immediately without waiting.
+
+• Sticky Sessions: Even if sticky sessions (session affinity) are enabled, a draining target stops receiving new requests from clients that previously had stickiness bound to it; those clients are routed to a healthy target, the server will server current request until the deregistration delay time expires.
+once deregistration expires the ALB will terminate the current connection as well
+and new connections will be sent to active target in the TG
+
+
+• WebSockets / Long-Lived Connections: Because WebSockets stay open indefinitely, they will stay connected until the deregistration delay expires, at which point the ALB will forcefully close them.
+
+-------
