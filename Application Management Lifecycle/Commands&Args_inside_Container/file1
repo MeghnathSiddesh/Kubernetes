@@ -1,0 +1,68 @@
+In Kubernetes, command defines the executable that runs when a container starts, and args provides the parameters passed to that executable. Both fields are configured inside a Pod's container specification and override the default startup instructions baked into the container image.
+
+Kubernetes vs. Docker Mapping
+The most common source of confusion is that Kubernetes and Docker use different names for the exact same concepts:
+
+Kubernetes command overrides Docker's ENTRYPOINT (the main executable).
+
+Kubernetes args overrides Docker's CMD (the default arguments).
+
+Because command in Kubernetes does not correspond to Docker's CMD, mixing them up is a frequent cause of container startup errors.
+
+How Overrides Work
+The final command executed inside the container depends on which fields you specify in your Pod manifest versus what is already defined in the container image's Dockerfile:
+
+Image (Dockerfile)         Pod Spec (command)  Pod Spec (args)    Effective Command 
+
+ExecutedENTRYPOINT + CMD   Not set              Not set           Image ENTRYPOINT + Image CMD
+
+ENTRYPOINT + CMD            Set             Not set             Pod command only (Image ENTRYPOINT and CMD are both ignored)
+
+ENTRYPOINT + CMD        Not set             Set                 Image ENTRYPOINT + Pod args (Image CMD is ignored)
+
+ENTRYPOINT + CMD        Set                 Set             Pod command + Pod args (Both image defaults are ignored)
+
+YAML Examples
+Both command and args accept arrays of strings (equivalent to Docker's exec form).
+
+1. Basic Executable and Arguments
+This Pod runs printenv and passes HOSTNAME and KUBERNETES_PORT as arguments:
+apiVersion: v1
+kind: Pod
+metadata:
+  name: command-demo
+spec:
+  containers:
+  - name: demo-container
+    image: debian
+    command: ["printenv"]
+    args: ["HOSTNAME", "KUBERNETES_PORT"]
+
+2. Running a Shell Script
+Kubernetes runs the specified command directly without a shell. To use shell features—such as pipes (|), logical operators (&&), or standard $VAR expansion—invoke a shell explicitly:
+
+apiVersion: v1
+kind: Pod
+metadata:
+  name: shell-demo
+spec:
+  containers:
+  - name: demo-container
+    image: busybox
+    env:
+    - name: MESSAGE
+      value: "Hello from Kubernetes"
+    command: ["/bin/sh", "-c"]
+    args:
+    - |
+      echo "$MESSAGE"
+      sleep 3600
+
+3. Variable Substitution Without a Shell
+If you do not invoke a shell, Kubernetes still supports substituting environment variables defined in the container's env block using the $(VAR_NAME) syntax:
+
+env:
+- name: GREETING
+  value: "Hello"
+command: ["echo"]
+args: ["$(GREETING), world!"]

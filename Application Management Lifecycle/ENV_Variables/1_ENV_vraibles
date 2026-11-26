@@ -1,0 +1,132 @@
+Yes, you can define environment variables directly inside a Docker image using the ENV instruction in your 
+
+Variables set this way are baked into the image. They are available during the remaining build steps and persist inside any container started from that image.
+
+
+How to define them in a Dockerfile
+
+Use the ENV keyword followed by key=value pairs:
+
+FROM python:3.11-slim
+
+# Set a single variable
+ENV APP_ENV=production
+
+# Set multiple variables in one layer (recommended)
+ENV PORT=8080 \
+    LOG_LEVEL=info
+
+
+
+Key things to keep in mind
+
+• Default values. Treat ENV values in an image as defaults. You can easily override them when launching a container using 
+docker run -e PORT=9000 my-image or 
+in a docker-compose.yml file without rebuilding the image.
+
+• Build-only variables. If you only need a variable during the image build process (like a temporary version number or build flag) and do not want it persisting in the final container, use the ARG instruction instead.
+
+• Security risks. Never store secrets (passwords, API keys, tokens) using ENV in a Dockerfile. Anyone with access to the image can view those values by running docker inspect or checking the image history. Use Docker Secrets or runtime --env-file flags for sensitive data.
+
+
+-------------------------------------------------------------------------------
+
+In a Kubernetes Pod, environment variables inject runtime configuration, credentials, and metadata into a container without baking them into the container image. Each container in a Pod has its own environment variable scope, setting a variable on one container does not automatically share it with sidecars or init containers in the same Pod.
+
+Ways to Define Environment Variables
+
+1. Literal Key-Value Pairs (env)
+Define explicit values directly in the container spec for non-sensitive flags, ports, or environment names.
+
+apiVersion: v1
+kind: Pod
+metadata:
+  name: web-app
+spec:
+  containers:
+    - name: app
+      image: nginx:1.27
+      env:
+        - name: APP_ENV
+          value: "production"
+        - name: LOG_LEVEL
+          value: "info"
+
+2. From a ConfigMap or Secret (valueFrom and envFrom)
+
+Pull values dynamically from a ConfigMap or Secret so configuration stays separate from Pod manifests:
+
+valueFrom (configMapKeyRef / secretKeyRef): Maps a single key to a custom environment variable name and can mark it optional: true.
+
+envFrom (configMapRef / secretRef): Bulk-loads every key-value pair from a ConfigMap or Secret into the container environment, with an optional prefix.
+
+spec:
+  containers:
+    - name: app
+      image: my-api:latest
+      env:
+        - name: DB_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: db-credentials
+              key: password
+      envFrom:
+        - configMapRef:
+            name: app-config
+            optional: false
+
+3. Using the Downward API (fieldRef / resourceFieldRef)
+Expose Pod or container runtime metadata to the application without querying the Kubernetes API:
+
+fieldRef: Exposes fields such as metadata.name, metadata.namespace, status.podIP, status.hostIP, and spec.serviceAccountName.
+
+resourceFieldRef: Exposes container resource limits or requests such as limits.cpu, limits.memory, requests.cpu, and requests.memory.
+
+env:
+  - name: POD_NAME
+    valueFrom:
+      fieldRef:
+        fieldPath: metadata.name
+  - name: POD_IP
+    valueFrom:
+      fieldRef:
+        fieldPath: status.podIP
+  - name: MEMORY_LIMIT
+    valueFrom:
+      resourceFieldRef:
+        containerName: app
+        resource: limits.memory
+
+4. Variable Expansion Inside env
+Kubernetes expands $(VAR_NAME) references inside value fields when resolving the container's environment, provided the referenced variable is defined earlier in the same env list. Escape literal dollar signs as $$.
+
+env:
+  - name: DB_HOST
+    value: "postgres.default.svc.cluster.local"
+  - name: DB_PORT
+    value: "5432"
+  - name: DATABASE_URL
+    value: "postgres://$(DB_HOST):$(DB_PORT)/app"
+
+Comparison of Injection Sources
+
+Source          Best For                         Sensitivity             Updates While Running
+Literal env     Static flags, ports, build/env tags    Non-sensitive only    Requires Pod restart
+
+ConfigMap      App config, feature toggles, endpoints  Non-sensitive only      Requires Pod restart
+
+Secret      API keys, passwords, tokens         Sensitive (base64, not encrypted by default)    Requires Pod restart
+
+Downward API        Pod name, IP, node, CPU/memory limits   Runtime metadata    Some fields update dynamically; env vars stay set at start
+
+
+Key Behaviors and Gotchas
+Snapshot at container start: Environment variables are injected when the container starts. Updating a ConfigMap or Secret later does not update environment variables inside already-running containers—rolling out a new Pod or restarting the workload is required.
+
+Precedence and collisions: If the same variable name appears in both env and envFrom, or across multiple envFrom sources, later or more explicit entries can shadow earlier ones depending on how values are merged; keep names distinct to avoid ambiguity.
+
+Secrets vs. mounted volumes: Environment variables containing secrets can leak via crash dumps, debug logs, or process inspection. For sensitive credentials or files that need live rotation without restarting, mounting a Secret or ConfigMap as a volume is often safer.
+
+Automatic service variables: Kubernetes automatically injects <SERVICE_NAME>_SERVICE_HOST and <SERVICE_NAME>_SERVICE_PORT variables for Services active when a Pod starts, though DNS (<service>.<namespace>.svc.cluster.local) is preferred for service discovery.
+
+

@@ -64,3 +64,4 @@ Best Practice for Stateful Apps
 
 Avoid pointing your readinessProbe at / if / serves a heavy webpage or static file. Instead, create a lightweight dedicated endpoint like /healthz or /ready that checks if your app's internal state/dependencies are initialized, and do not let it fail just because the server is busy with active users (otherwise, Kubernetes will pull a busy stateful pod out of the ALB while users are still interacting with it).
 
+readinessProbe tells kubernetes if the pod is ready to receive traffic or not

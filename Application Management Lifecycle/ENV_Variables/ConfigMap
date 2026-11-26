@@ -1,0 +1,118 @@
+A Kubernetes ConfigMap is an API object used to store non-confidential configuration data in key-value pairs. It decouples environment-specific settings from your container images, making applications portable across environments (like dev, staging, and production) without rebuilding images
+
+
+Why Use ConfigMaps?
+
+• Portability across environments. Use the same container image across local, staging, and production clusters by swapping out the ConfigMap.
+• Clean separation of concerns. Keep application logic inside the container image and externalize runtime configuration (such as feature flags, log levels, and database hostnames).
+• Easier updates. Modify configuration values in the cluster without needing to rebuild and redeploy container images.
+
+How a ConfigMap Works
+A ConfigMap holds data (UTF-8 string key-value pairs, including whole config files) and optional binaryData (base64-encoded non-UTF-8 data). Pods consume ConfigMaps in three ways:
+
+1) Environment variables via env (configMapKeyRef) or envFrom (configMapRef).
+
+2) Mounted volume files where each key becomes a filename and its value becomes the file contents.
+
+3) Command-line arguments by injecting ConfigMap-backed environment variables into container command or args.
+
+Creating a ConfigMap
+Imperative (kubectl create configmap)
+Useful for quick setup or generating ConfigMaps directly from files or .env files:
+
+# From literal key-value pairs
+kubectl create configmap app-config \
+  --from-literal=APP_ENV=production \
+  --from-literal=LOG_LEVEL=info
+
+# From a file (key defaults to filename, or specify <key>=<path>)
+kubectl create configmap nginx-config \
+  --from-file=nginx.conf=./nginx.conf
+
+# From an env file
+kubectl create configmap env-config \
+  --from-env-file=app.env
+
+Declarative (ConfigMap YAML)
+Best for GitOps and version-controlled manifests:
+
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: app-config
+  namespace: default
+data:
+  APP_ENV: "production"
+  LOG_LEVEL: "info"
+  app.properties: |
+    feature.newCheckout=true
+    max.retries=3
+
+------
+
+Consuming a ConfigMap in a Pod
+
+As Environment Variables
+Map specific keys with configMapKeyRef, or load all keys at once with configMapRef:
+
+apiVersion: v1
+kind: Pod
+metadata:
+  name: api-pod
+spec:
+  containers:
+    - name: api
+      image: my-api:latest
+    #Reference environment variables populated by a ConfigMap inside the container's command or args
+      command: ["/bin/sh", "-c", "echo Running in $(ENVIRONMENT) mode"]
+      env:
+        - name: LOG_LEVEL
+        # Load a single key
+          valueFrom:
+            configMapKeyRef:
+              name: app-config
+              key: LOG_LEVEL
+              optional: false
+        - name: APP_ENV
+          valueFrom:
+            configMapKeyRef:
+              name: app-config
+              key: APP_ENV
+      # Or load all keys as environment variables
+      envFrom:
+        - configMapRef:
+            name: app-config
+            prefix: CFG_
+
+
+As a Mounted Volume
+Mount the ConfigMap into a directory so applications that read config files (such as JSON, YAML, or .conf files) can consume them directly:
+
+apiVersion: v1
+kind: Pod
+metadata:
+  name: proxy-pod
+spec:
+  containers:
+    - name: nginx
+      image: nginx:1.27
+      volumeMounts:
+        - name: config-vol
+          mountPath: /etc/nginx/conf.d
+          readOnly: true
+  volumes:
+    - name: config-vol
+      configMap:
+        name: nginx-config
+        items:
+          - key: nginx.conf
+            path: default.conf
+
+Key Rules and Gotchas
+Not for secrets: ConfigMaps are stored in plain text in etcd and are not designed for passwords, API keys, or tokens—use a Secret (and encryption at rest) for sensitive data.
+
+Namespace-scoped & size-limited: A ConfigMap must live in the same namespace as the Pod referencing it, and etcd enforces a size limit (commonly around 1 MiB per object).
+
+subPath disables hot-reloading: Mounting a single file via subPath prevents kubelet from updating the file in place when the ConfigMap changes.
+
+Immutable ConfigMaps: Setting immutable: true prevents edits, protecting workloads from accidental changes and improving cluster performance by reducing watch load.

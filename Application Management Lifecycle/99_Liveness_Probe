@@ -1,0 +1,68 @@
+A liveness probe in Kubernetes is a diagnostic health check that tells the kubelet whether a running container is still alive and functioning properly, automatically restarting it if it becomes stuck or unresponsive.
+
+Why You Need It
+
+Sometimes a container process is technically still running, so Kubernetes assumes everything is fine—even though the application inside is deadlocked, stuck in an infinite loop, or frozen. A liveness probe detects these broken states and triggers a container restart (following the Pod's restartPolicy) to restore your app without manual intervention.
+
+How It Checks Your Container
+
+Kubernetes supports four mechanisms to run a liveness check:
+• HTTP GET (httpGet). Sends an HTTP request to a specific path and port. Any status code from 200 to 399 counts as healthy.
+• TCP Socket (tcpSocket). Attempts to open a TCP connection on a designated port. If the port accepts the connection, the container passes.
+• Command Execution (exec). Runs a custom command inside the container. Exiting with code 0 signals success; any non-zero exit code signals failure.
+• gRPC (grpc). Uses the standard gRPC Health Checking Protocol to verify service health on a specific port.
+
+Key Configuration Fields
+
+You can fine-tune how and when the probe runs using these parameters:
+• initialDelaySeconds. Seconds to wait after the container starts before running the first probe.
+• periodSeconds. How frequently (in seconds) to perform the check.
+• timeoutSeconds. How long to wait for a response before marking the check as failed.
+• failureThreshold. Number of consecutive failures required before Kubernetes kills and restarts the container.
+• successThreshold. Minimum consecutive successes required for the probe to be considered healthy again after failing.
+
+Example YAML Configuration
+
+Here is a standard Pod manifest using an HTTP liveness probe as documented in the
+
+apiVersion: v1
+kind: Pod
+metadata:
+  name: liveness-example
+spec:
+  containers:
+  - name: web-app
+    image: registry.k8s.io/e2e-test-images/agnhost:2.66.1
+    ports:
+    - containerPort: 8080
+    livenessProbe:
+      httpGet:
+        path: /healthz
+        port: 8080
+      initialDelaySeconds: 10
+      periodSeconds: 5
+      timeoutSeconds: 3
+      failureThreshold: 3
+
+
+Liveness vs. Readiness vs. Startup Probes
+
+Each probe solves a distinct lifecycle problem:
+
+Probe Type	             Core Question	            Action on Failure       	Best Use Case
+Liveness  |Is the app alive or deadlocked?|  |Kills and restarts the container.| |Recovering from crashes, freezes, or infinite loops.|
+
+Readiness| |Can the app handle traffic right now?|	|Removes the Pod IP from Service endpoints (no restart).|	|Temporary overloads or waiting on external databases.|
+
+Startup| |Has the app finished booting?| |Kills and restarts the container; blocks other probes until it passes.| |Slow-starting or legacy applications.|
+
+Liveness Probe will just kills the container and created new container if healthchecks fails
+
+--
+Common Pitfall to Avoid
+
+Do not check external dependencies (like a database or third-party API) inside your liveness probe endpoint. 
+If your database goes down, a failing liveness probe will cause Kubernetes to repeatedly restart all of your application pods—turning a temporary dependency outage into a cascading crash loop. 
+
+so Put dependency checks like db healths in your readiness probe instead, if db endpoint in the container that connects to db fails pod will not get traffic.
+since the db is failed, application container should not restart 
