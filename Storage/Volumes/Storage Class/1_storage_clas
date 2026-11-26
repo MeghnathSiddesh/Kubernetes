@@ -1,0 +1,94 @@
+we discussed how to created pv and then create pvc's to claim that storage and then use the pvc's in pod definition files as volumes
+
+in this case, we will create a pv from google cloud persistent disk
+
+apiVersion: v1
+kind: PeristentVolume
+metadata:
+  name: pv-vol1
+spec:
+  accessModes:
+    - ReadWriteOnce
+  capacity:
+    storage: 1Gi
+  gcePersistentDisk:
+    pdName: pd-disk
+    fstype: ext4
+
+#here before the pv gets created, you must have created the diskon the google cloud
+
+gcloud beta compute disks create \
+--size 1GB
+--region us-east1
+pd-disk
+
+you have to manually provision the disk on google cloud and then manually create pv definition using the same name as of that disk you created in google cloud
+this is status provisioning of volumes
+
+it would have been nice if volumes gets provisioned automatically "a/c to pv definition" when the application requires it
+
+thats where storage classes come in
+
+with storage class you can define a provisione such as google storage, that can automatically provision storage on google cloud and attach that to pods when a claim is made
+this is dynamic provisioning of volumes
+
+create a storage class object
+#storageclass-definition.yaml
+
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: google-storage
+prvisioner: kubernetes.io/gce-pd
+
+#now we dont need pv definition file, pv will be automatically created by storage class when storageclass is created
+#for pvc to use storgae class, we specify the storageClassName: googl-storage in pvc definition
+
+#pvc-definition.yaml
+
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: my-claim
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: google-storage
+  resources:
+    requests:
+      storage: 500Mi
+
+#here need to check how pvc claims the pv, because previously it checks based on requests matches
+answer:
+#when the pvc is created, the storage classassociated with it, uses the defined provisioner to provision a new disk with the required size on GCP and then creates a PeristentVolume and then binds the PersistentVolumeClaim to that volume
+#so pv is created when during pvc is creating
+#here you dont have to manually create a pv, provisioner(storage class) will automatically create it based on the pvc request
+
+#here gce provisioner is used to provision in GCP, here are many other provisioners like aws etc
+with these provisioners, you can also pass additional parameters, such as type of disk, replication(disk replication) etc
+
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: google-storage
+provisioner: kubernetes.io/gce-pd
+parameters:
+  type: pd-ssd
+  replication-type: regional-pd
+
+you can create different type of storage class, each using different disk type
+
+-------
+
+kubectl get storageclass
+
+can we create storage class without provisioner
+
+what us VOLUMEBINDINGMODE?
+
+Create a new Storage Class called delayed-volume-sc that makes use of the below specs:
+
+
+provisioner: kubernetes.io/no-provisioner
+
+volumeBindingMode: WaitForFirstConsumer

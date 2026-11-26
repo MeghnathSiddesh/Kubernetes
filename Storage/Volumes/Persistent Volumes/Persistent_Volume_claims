@@ -1,0 +1,160 @@
+create persistent volume claim, to make storage available to pod
+
+persistent volumes and PersistentVolumeClaim are two seperate objects in kubernetes namespace
+
+an adminstrator creates a set of persistentvolumes and a user creates PersistentVolumeClaim to use the storage 
+
+once the PersistentVolumeClaims are created, kubernetes binds PersistentVolumeClaims based on the request and properties set on the volume
+
+every PersistentVolumeClaim is bound a single persistent volume
+
+During the binding process, kubernetes tries to find the persistent volume that has sufficient capacity as requested by the claim and other requests such as AccessMode, VolumeModes, StorageClass
+
+you can write labels in volumes and selectors in PersistentVolumeClaims
+
+if multiple volumes matches single claim, then the volume that matches labels in the PersistentVolumeClaim will get selected
+
+sometimes, a smaller claim may get bound to a larger volume, if all the other criteria matches and if there are no better options
+
+since there is 1 to 1 relationship b/w claims and volumes, so no other claims can utlise the remaining the capacity in the volume11
+
+if there are no volumes available, the PersistentVolumeClaim will be in pending state until newer volumes are made available to the cluster
+once the newer volumes available the claim would automatically be bound to the newly avalable volume
+
+PersistentVolumeClaim
+
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: my-claim
+spec:
+#this claim wants volume with accessModes ReadWriteOnce and storage 500Mi atleast
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 500Mi
+
+kubectl apply -f claim.YAML
+
+#to view the created claim
+kubectl get Persistentvolumeclaim
+
+persistentvol.YAML
+
+apiVersion: v1
+kind: PeristentVolume
+metadata:
+  name: pv-vol1
+spec:
+  accessModes:
+    - ReadWriteOnce
+  capacity:
+    storage: 1Gi
+  awsElasticBlockStore:
+    volumeID: <vol-id>
+    fstype: ext4
+#here the claim checks, accessModes matches and 1Gi>500Mi, since no other voumes available, the PersistentVolumeClaim my-claim will bound the persistentvolume pv-vol1
+
+kubectl get Persistentvolumeclaim
+#now we see claim is bound to the pv-vol1
+
+#delete PersistentVolumeClaim
+kubectl delete Persistentvolumeclaim my-claim
+
+it deletes the claim, what happens to underlying persistentvolume when the claim is deleted
+
+you can choose what is to happen to the volume
+
+by default: persistentVolumeReclaimPolicy: Retain
+#persistentvolume will remain until it is manually deleted by the adminstrator, it cannot be reused by anyother claims
+
+persistentVolumeReclaimPolicy: Delete
+#volume will be automatically deleted once PersistentVolumeClaim is deleted
+
+persistentVolumeReclaimPolicy: Recycle
+#the data in the volume will be scrubbed before making it available to other claims(it is depcreceated now)
+it will use rm -rf /scrub/*
+it will just do the file level deletion, this is not sufficient in production
+
+it didnt gaurantee secure erase, didnt handle snapshots, or provide provider metadata, it only works in certain volume plugins(drivers)
+
+on cloud or block backends like EBS, google cloud, Azure disk, or network storage like NFS, CIS drivers
+
+proper cleanup involve unmount, detach, file system reformat, snapshot retain policy handling, encryption, key rotation, provider level delete calls
+
+rm -rf just inode operation, may fail permission issue
+
+because of these, modern approach would is dynamic provisioing with a storga class and CSI drivers
+
+----------------
+
+Once you create a PVC use it in a POD definition file by specifying the PVC Claim name under persistentVolumeClaim section in the volumes section like this:
+
+apiVersion: v1
+kind: Pod
+metadata:
+  name: mypod
+spec:
+  containers:
+    - name: myfrontend
+      image: nginx
+      volumeMounts:
+      - mountPath: "/var/www/html"
+        name: mypd
+  volumes:
+    - name: mypd
+      persistentVolumeClaim:
+        claimName: myclaim
+--
+
+persistent volume and claims are immutable, once created, you need to delete them and reapply to replicate changes
+
+--------
+
+kubectl delete persistentvolumeclaim my-claim
+
+When you delete a PersistentVolumeClaim (PVC) that is currently active and attached to a running Pod, the PVC will not be immediately deleted. Instead, its status will change to Terminating, and the volume will remain fully active and accessible to your running Pod.
+
+This safety mechanism is governed by the Storage Object Protection feature in Kubernetes. Here is exactly what happens step-by-step:
+
+1. Protection Finalizer Triggers
+
+Kubernetes automatically adds a finalizer (kubernetes.io/pvc-protection) to any PVC in use. When you run kubectl delete pvc <pvc-name>, Kubernetes notices the Pod is still using it, blocks the immediate removal, and flags it as Terminating.
+
+2. The Pod Suffers No Interruption
+
+As long as the Pod remains running, it can continue to read and write data to the volume exactly as before. The file system inside the container remains entirely unaffected.
+
+3. Complete Removal Only Occurs After Pod Death
+
+The PVC will remain stuck in the Terminating state indefinitely until the corresponding Pod is deleted or evicted. Once the Pod terminates completely, the storage layer detaches, the finalizer is removed, and the PVC vanishes.
+
+-----
+
+kubectl delete persistentvolume pv-log
+
+if pv-log is not claimed by any persistentVolumeClaim, then pv-log is immediately deleted
+if it is claimed then, first the claim should be deleted
+
+
+1. The PV gets stuck in a Terminating state
+
+Kubernetes automatically applies a safeguard called Storage Object Protection. When you run kubectl delete pv <pv-name>, the control plane checks if the PV is bound to a PersistentVolumeClaim (PVC). Because it is claimed, the PV's status will change to Terminating, but it will remain in the cluster.
+
+2. The running Pod is unaffected
+
+As long as the PVC and the Pod using it are active, the container can continue reading and writing data to the volume without any interruption.
+
+3. Final deletion happens sequentially
+
+The PV will only be fully removed from the cluster's system memory after the following sequence occurs:
+1. The Pod using the storage is deleted.
+2. The PVC claiming the volume is deleted.
+3. Once the PVC binding is completely severed, the PV finalizers disappear, and the PV resource is completely destroyed.
+
+-----
+
+when the pod is deleted, the persistentVolumeClaim will automatically deleted
+post persistentVolumeClaim deletion, the deletion persistentvolume is based on persistentVolumeReclaimPolicy
+status: released; if persistentVolumeReclaimPolicy: Retain

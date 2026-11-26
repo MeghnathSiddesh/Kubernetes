@@ -1,0 +1,143 @@
+How docker stores data on local filesystem
+
+when you install dockr in system, it creates this folder structure /var/lib/docker
+
+/var/lib/docker
+|--aufs
+|--containers #all files related to containers are stored here
+|--image   #all files related to images are stored here
+|--volumes  #any volumes created by docker container are created under the volumes folder
+
+this is where docker stores all its data(files related to images and containers running on docker node) by default
+
+how docker stores tha files of an image and a container?
+
+layered architechture: when docker build image, it builds in a layered architechture
+each line of instruction creates a new layer in image
+
+application1 Dockerfile
+
+from ubuntu
+RUN apt-get update && apt-get -y install python
+RUN pip install flask flask-mysql
+COPY . /opt/source-code/
+ENTRYPOINT FLASK_API=/opt/source-code/app.py flask run
+
+docker build -t Dockerfile1 my-custom-image1
+
+layer.1 Base ubuntu layer  120MB
+layer.2 changes in apt packages  306MB
+layer.3 changes in pip packages  6.3
+layer.4 copy source code  229B
+layer 5. update ENTRYPOINT  0B
+
+application12 Dockerfile
+
+from ubuntu
+RUN apt-get update && apt-get -y install python
+RUN pip install flask flask-mysql
+COPY app2 /opt/source-code/
+ENTRYPOINT FLASK_API=/opt/source-code/app2.py flask run
+
+docker build -t Dockerfile2 my-custom-image2
+
+since first 3 layers of dockerfile are same, docker do not build(download) these 3 layers, it reuses same 3 layers from cache
+it only creates the last 2 layers
+
+from ubuntu  0MB
+RUN apt-get update && apt-get -y install python  0MB
+RUN pip install flask flask-mysql  0MB
+layer.4 copy source code  229B
+layer.5 updated ENTRYPOINT  0B
+
+-----------------------------------------------------------
+|   from ubuntu  0MB                                      |
+|   RUN apt-get update && apt-get -y install python  0MB  |
+|   RUN pip install flask flask-mysql  0MB                |
+|   layer.4 copy source code  229B                        |
+|   layer.5 updated ENTRYPOINT  0B                        |
+-----------------------------------------------------------
+these are the docker image layers
+
+these image layers are readonly , once the build is completed you cannot modify contents of these layers 
+you can only modify them by iniitating new build
+
+when you run container using this image
+docke run my-custom-application1
+
+docker creates a new writable layer on top of the image layer, the writable layer is used to store data created by the container such as log files, any temp files, any file modified by the user on that container
+
+the life of this layer is only as long as container is alive 
+this writable layer is destroyed, when container is destroyed
+
+-----------------------------------------------------------
+|   from ubuntu  0MB                                      |
+|   RUN apt-get update && apt-get -y install python  0MB  |
+|   RUN pip install flask flask-mysql  0MB                |
+|   layer.4 copy source code  229B                        |
+|   layer.5 updated ENTRYPOINT  0B                        |
+-----------------------------------------------------------
+
+the same image layer is shared between multiple containers created from this image 
+if you create a temp file, 
+if you try modify any file inside the image read only, docker will copy that file into writable layer and you can edit the file in that layer, 
+if you change any environmnet variables etc are stored in this writable layer (read write layer) this is called copy-write mechanism 
+
+when container is destroyed all of the data in its read-write layer is destroyed
+
+if you want this data in writable layer to persist, we could add a persistant volume to the container 
+
+create volume
+docker volume create data_volume
+
+it creates a folder called data_volume under /var/lib/docker/volumes directory
+
+docker run -volume data_volume:/var/lib/mysql 
+
+(if volume data_volume is not created, it will create tge volume)
+it will attach the new created volume(data_volume) to location inside the container 
+it will create a new container and mount the data volume into /var/lib/mysql folder inside the container
+/var/lib/mysql default path, where mysql stores the data
+
+even if container is destroyed the data is still active in volumes 
+
+
+docker run -volume data_volume2:/var/lib/mysql 
+
+this is called volume mounting 
+
+what if we have our data already in another location, lets say we have some external storage at the docker node at /data
+we would like to store that data on that location only, not in default /var/lib/docker/volumes
+
+docker run -volume /data/mysql:/var/lib/mysql mysql
+#if the data is stored in /data/mysql in docker host node 
+#it will create the container and mount that /data/mysql folder to containers /var/lib/mysql
+#this is called bind mounting
+
+using --volume or -v is an old style, the new way is to use --mount
+
+docker run -volume /data/mysql:/var/lib/mysql mysql #can be written as
+
+docker run \
+--mount type=bind,source=/data/mysql,target=/var/lib/mysql mysql
+
+type=mount(volume mounting)
+type=bind(bind mounting)
+
+who is responsible for doing all of these?
+maintening the layer architechture, creating writable layer, moving files across layers to enable copy and write etc
+it is the storage drivers 
+
+docker uses storage drivers to enable layered architechture
+
+some of the common drivers are
+aufs
+zfs
+btrfs
+device mapper
+overlay
+overlay2
+
+it depends on os distro being used 
+
+

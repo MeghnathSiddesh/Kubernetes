@@ -1,0 +1,57 @@
+persistent volumes in kubernetes
+
+when we created volumes, we configured volumes within the pod definition file, so every configuration information required to configure storage for the volume goes within the pod definition file
+
+when we have large environment with lots of people working, deploying a lot of pods would have to configure storage every time for each pod
+
+every time a change has to be made, the user would have to make them on all pods 
+
+instead you would have to manage storage more centrally
+
+A persistent volume is cluster wide pool of storage volumes configured by an adminstrator, to be used by people to deploying the applications on the cluster
+
+the people who is configuring the pod, can selet storage from this pool using persisten volume claims
+
+pv-definition.yaml
+
+apiVersion: v1
+kind: PeristentVolume
+metadata:
+  name: pv-vol1
+spec:
+  accessModes:
+  #accessModes defines how a volume should be mounted on the hosts, whether in a readonly mode or readwrite mode etc..
+    - ReadWriteOnce
+  capacity:
+  #specify the amount of storage to be reserved for this persistent volume
+    storage: 1Gi
+  #volumetype
+  hostPath:
+    path: /tmp/data
+  #here it uses storage from node local directory
+  #this option is not be used in production environment
+
+#accessModes options
+ReadWriteOnce
+ReadOnlyMany
+ReadWriteMany
+
+kubectl apply -f pv-definition.yaml
+
+kubectl get persistentvolume
+#to list all the volumes created
+
+apiVersion: v1
+kind: PeristentVolume
+metadata:
+  name: pv-vol1
+spec:
+  accessModes:
+    - ReadWriteOnce
+  capacity:
+    storage: 1Gi
+  awsElasticBlockStore:
+    volumeID: <vol-id>
+    fstype: ext4
+
+use persistentvolumeclaims to claim the volume created in pod

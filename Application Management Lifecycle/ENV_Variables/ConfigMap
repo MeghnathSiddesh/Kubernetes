@@ -48,12 +48,17 @@ data:
     feature.newCheckout=true
     max.retries=3
 
+kubectl get configmaps
+kubectl describe configmap configmap_name
+kubectl describe configmaps
+
+
 ------
 
 Consuming a ConfigMap in a Pod
 
-As Environment Variables
-Map specific keys with configMapKeyRef, or load all keys at once with configMapRef:
+#As Environment Variables
+#Map specific keys with configMapKeyRef, or load all keys at once with configMapRef:
 
 apiVersion: v1
 kind: Pod

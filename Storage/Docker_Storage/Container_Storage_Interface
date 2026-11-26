@@ -1,0 +1,24 @@
+in past kubernetes used containerd alone as container runtime engine
+
+with other container runtimes coming in such as rocket, cri-o
+kubernetes need to open up and extend support to work with different container runtime 
+
+CRI(container run time interface) is a standard that definew how an orchestration solutions like kubernetes would communicate with container runtimes like docker 
+
+similarly in kubernetes networking, to extend support to different networking solutions CNI(container networking interface is introduced)
+any new networking vendors could simply develop their plugin based on CNI standards and make their solution work with kubernetes 
+
+CSI(container storage interface) was developed to support multiple storage solutions
+with CSI, you can now write your own drivers for your own storage to work with kubernetes
+
+CSI is not a kubernetes specific standard, it is universal standard, it allows and container orchestration tool to work with any storage vendor with supported plugin
+
+currently kubernetes,cloudfoundry, mesos were onboarded with CSI
+
+CSI:
+defines a set of RPC(remote procedure calls) that will be called by container orchestrator and these calls must be implemented by storage drivers
+when a pod is created and if it requires a volume, the kubernetes should call create volume RPC and pass details suchs volume name etc
+storage driver should handle this RPC and provsion a new volume on storga array and return results of operation 
+
+if kubernetes should call for delete volume RPC, when a volume is to be deleted storage driver should delete the volume from storage array
+
