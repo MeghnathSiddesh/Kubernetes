@@ -17,7 +17,10 @@ These volumes exist completely independent of any individual Pod's lifecycle. If
 Understanding Ephemeral Volumes
 
 In Kubernetes, ephemeral volumes are storage directories whose lifecycles are tied strictly to the lifetime of the Pod.
-While traditional container storage is lost if a container crashes and restarts, an ephemeral volume survives container crashes. However, the moment the Pod is deleted, evicted, or rescheduled to another node, the ephemeral volume and all its data are permanently destroyed.
+
+While traditional container storage is lost if a container crashes and restarts, an ephemeral volume survives container crashes or deletions. 
+
+However, the moment the Pod is deleted, evicted, or rescheduled to another node, the ephemeral volume and all its data are permanently destroyed.
 
 Why Use Ephemeral Volumes?
 
@@ -31,6 +34,7 @@ The 4 Major Types of Ephemeral Volumes
 1. emptyDir (The Scratchpad)
 
 An emptyDir volume is created exactly when a Pod is assigned to a node. It starts out completely empty. All containers in the Pod can read and write to it, making it the primary tool for multi-container coordination.
+
 • Where it lives: By default, it uses the host node's local storage (SSD/HDD). Alternatively, you can configure it to use RAM (medium: Memory), which acts like a blazing-fast RAM-disk.
 • Common Use Cases:
 	• Scratch space for data sorting or heavy computations.

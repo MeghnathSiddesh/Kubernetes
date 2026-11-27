@@ -1,0 +1,47 @@
+A StorageClass in Kubernetes is a cluster-level resource that acts as a blueprint for dynamic storage provisioning. Instead of requiring an administrator to manually create storage volumes ahead of time, a StorageClass allows Kubernetes to automatically create storage on demand whenever an application requests it.
+
+Think of StorageClasses as different "tiers" or "profiles" of storage—such as fast SSDs for databases versus cheaper, standard disks for logs.
+
+
+How It Works
+
+1. Admin creates a StorageClass. The administrator defines the type of storage available (e.g., fast-ssd or standard-hdd) along with its backend settings.
+
+2. Developer creates a PersistentVolumeClaim (PVC). An application developer requests storage (e.g., "I need 20GB of fast-ssd") without needing to know anything about the underlying cloud provider or hardware.
+
+3. Kubernetes provisions the volume. Kubernetes reads the StorageClass referenced in the PVC, automatically spins up the actual disk via the storage provider, creates a PersistentVolume (PV) object, and binds it to the PVC.
+
+
+Example YAML
+
+Here is what a basic StorageClass configuration looks like using the Kubernetes Storage Classes documentation standard:
+
+
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: fast-storage
+provisioner: ebs.csi.aws.com
+parameters:
+  type: gp3
+  encrypted: "true"
+reclaimPolicy: Delete
+volumeBindingMode: WaitForFirstConsumer
+
+(Note: Once a StorageClass is created, its parameters cannot be modified—you must delete and recreate it or make a new one to change settings.)
+
+
+Key Components of a StorageClass
+
+• Provisioner: The plugin or Container Storage Interface (CSI) driver responsible for creating the actual volume (e.g., ebs.csi.aws.com for AWS EBS or pd.csi.storage.gke.io for Google Cloud).
+
+• Parameters: Backend-specific configurations passed to the provisioner, such as disk type (gp3, io1), IOPS, filesystem type (ext4, xfs), or encryption.
+
+• Reclaim Policy: Dictates what happens to the underlying storage disk when the user deletes their PVC. Common values are Delete (destroys the volume and data—this is the default) or Retain (keeps the volume intact for manual recovery).
+
+• Volume Binding Mode: Controls when the volume is created and bound. 
+Immediate: creates it as soon as the PVC claim is made \
+WaitForFirstConsumer: delays creation until a Pod actually uses the PVC (helpful for ensuring the disk is created in the same availability zone as the Pod).
+
+
+

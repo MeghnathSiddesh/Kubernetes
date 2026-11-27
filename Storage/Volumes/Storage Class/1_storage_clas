@@ -15,7 +15,7 @@ spec:
     pdName: pd-disk
     fstype: ext4
 
-#here before the pv gets created, you must have created the diskon the google cloud
+#here before the pv gets created, you must have created the 1Gi disk on the google cloud
 
 gcloud beta compute disks create \
 --size 1GB
@@ -25,7 +25,7 @@ pd-disk
 you have to manually provision the disk on google cloud and then manually create pv definition using the same name as of that disk you created in google cloud
 this is status provisioning of volumes
 
-it would have been nice if volumes gets provisioned automatically "a/c to pv definition" when the application requires it
+it would have been nice if volumes gets provisioned automatically "a/c to pvc definition" when the application requires it
 
 thats where storage classes come in
 

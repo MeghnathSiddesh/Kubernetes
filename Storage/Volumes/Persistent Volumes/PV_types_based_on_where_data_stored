@@ -1,0 +1,134 @@
+Persistent Volumes (PVs) can be grouped by where the data physically lives and how the cluster connects to it.
+
+1. Local Node Storage
+
+Data sits directly on a specific Kubernetes worker node's disk or directory.
+
+• local: Uses dedicated local disks, partitions, or direct-attached storage mounted on a node. Good for high speed, but tied to that node's availability.
+
+local Volume (Dedicated Node Disk)
+Where the data is: A physical NVMe or SSD drive plugged directly into a specific worker node (e.g., node named node-1).
+#here we can define which node the volume must be created
+
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: local-nvme-pv
+spec:
+  capacity:
+    storage: 100Gi
+  volumeMode: Filesystem
+  accessModes:
+  - ReadWriteOnce
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: local-storage
+  local:
+    path: /mnt/disks/ssd1 # The exact path on that node
+  nodeAffinity: # Dictates which node physically holds the data
+    required:
+      nodeSelectorTerms:
+      - matchExpressions:
+        - key: kubernetes.io/hostname
+          operator: In
+          values:
+          - node-1
+
+
+• hostPath: Mounts a file or directory from the host node's filesystem into a Pod. Best only for local single-node testing, not multi-node production.
+Where the data is: A standard folder in the existing operating system of whatever worker node the Pod happens to land on.
+
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: hostpath-pv
+spec:
+  capacity:
+    storage: 10Gi
+  accessModes:
+    - ReadWriteOnce
+  hostPath:
+    path: /tmp/data/test-log # Folder on the host machine
+
+2. Network & Shared Storage
+
+Data lives on external storage servers or appliances reachable over a network, often allowing multiple nodes or Pods to access it.
+• NFS (Network File System): A shared file system over the network. Useful when multiple Pods need read/write access to the same files at once.
+Where the data is: A central NAS or NFS server sitting on your local network at IP 192.168.1.50.
+
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: nfs-shared-pv
+spec:
+  capacity:
+    storage: 500Gi
+  accessModes:
+    - ReadWriteMany # Allows multiple nodes/pods to read/write at the same time
+  nfs:
+    server: 192.168.1.50 # IP of your NFS server
+    path: /exports/shared-media # The exported folder on that server
+
+
+• iscsi (iSCSI): Delivers block storage over standard IP networks.
+
+Where the data is: A Storage Area Network (SAN) target accessible over standard Ethernet.
+
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: iscsi-pv
+spec:
+  capacity:
+    storage: 200Gi
+  accessModes:
+    - ReadWriteOnce
+  iscsi:
+    targetPortal: 192.168.1.100:3260
+    iqn: ://2026-11.com.example:storage.target01
+    lun: 0
+    fsType: ext4
+
+• fc (Fibre Channel): Delivers high-throughput block storage over a dedicated Fibre Channel storage area network (SAN).
+
+3. Cloud & External Storage (via CSI)
+
+Data lives on external cloud block/file services or third-party storage systems.
+• csi (Container Storage Interface): The standard plugin layer that connects Kubernetes to external storage. Depending on the CSI driver you use, the data can live on cloud block storage (like AWS EBS, Azure Disk, or GCP Persistent Disk), cloud shared file systems (like AWS EFS or Azure Files), or on-prem storage arrays.
+
+
+AWS EBS via CSI (Cloud Block Storage)
+
+Where the data is: AWS cloud infrastructure, attached to an EC2 worker node dynamically as an Elastic Block Store volume.
+
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: aws-ebs-pv
+spec:
+  capacity:
+    storage: 50Gi
+  accessModes:
+    - ReadWriteOnce
+  csi:
+    driver: ://aws.com # The AWS EBS CSI driver
+    volumeHandle: vol-0abcdef1234567890 # The unique AWS Volume ID
+
+
+Azure Files via CSI (Cloud Shared Filesystem)
+
+Where the data is: An Azure Storage Account managed file share in the cloud.
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: azure-file-pv
+spec:
+  capacity:
+    storage: 100Gi
+  accessModes:
+    - ReadWriteMany
+  csi:
+    driver: ://azure.com # The Azure File CSI driver
+    volumeHandle: existing-storage-account_my-file-share
+    volumeAttributes:
+      secretName: azure-secret
+      shareName: my-file-share

@@ -158,3 +158,98 @@ The PV will only be fully removed from the cluster's system memory after the fol
 when the pod is deleted, the persistentVolumeClaim will automatically deleted
 post persistentVolumeClaim deletion, the deletion persistentvolume is based on persistentVolumeReclaimPolicy
 status: released; if persistentVolumeReclaimPolicy: Retain
+
+--------------------------------------
+When will be PersistentVolumeClaim (PVC) is deleted?
+
+before that when PVC will not be deleted?
+
+To ensure your data is safe, Kubernetes will NOT delete your PVC in any of the following scenarios:
+
+• ❌ Deleting a Pod(if part of delpoyment): If a Pod crashes or you run kubectl delete pod, the PVC stays active. When the new Pod spins up, it reconnects to the exact same PVC.
+• ❌ Updating a Deployment: Doing a rolling update to change your app's docker image version will not touch the PVC.
+• ❌ Scaling down a Deployment: If you change your deployment replicas from 3 to 0, the PVC remains completely intact, waiting for you to scale it back up.
+
+1. Manual Deletion (The Most Common Way)
+kubectl delete pvc shared-assets-pvc
+
+what if pod is not part of deployment and if pod is deleted, will it deletes pvc automatically?
+(If you have a deployment running that is currently using this PVC, Kubernetes will safely put the deletion into a Terminating state and wait until the Pod stops using it before completely removing it).
+
+2. Deleting the Entire Namespace
+
+PVCs are namespace-scoped resources. If you delete the entire namespace where your application lives, Kubernetes will delete every resource inside it, including the PVCs:
+
+kubectl delete namespace production
+
+
+3. Automated Deletion via Helm or CI/CD Pipelines
+helm uninstall my-wordpress-app
+
+
+4. Automated Deletion via StatefulSet (With Constraints)
+
+If you use a StatefulSet instead of a regular Deployment, you can configure a feature called volumeClaimTemplates. By default, even if you delete a StatefulSet, Kubernetes leaves the PVCs behind so your database data isn't lost.
+However, in newer versions of Kubernetes, you can set a explicit persistentVolumeClaimPolicy inside the StatefulSet to control this. You can program it to delete the PVC automatically when:
+• The StatefulSet is scaled down (e.g., scaling from 3 replicas to 1).
+• The entire StatefulSet is completely deleted.
+
+-----------------------
+
+if standalone Pod or a Deployment or a Replicaset is deleted, the corresponding PVC will not be automatically deleted
+
+the lifecycles of the Pod or a Deployment or a Replicaset and the PVC remain completely independent.
+
+Here is exactly what happens when you delete a standalone Pod:
+1. The Pod is deleted: You run kubectl delete pod my-standalone-pod.
+2. The connection is severed: The Pod shuts down, and the volume is unmounted from the worker node.
+3. The PVC remains untouched: The PVC stays in the cluster with a status of Bound. It keeps its hold on the PersistentVolume (PV) and retains all of your data.
+
+
+How to completely clean up both
+
+# 1. Delete the compute resource
+kubectl delete pod my-standalone-pod
+
+# 2. Delete the storage request resource
+kubectl delete pvc my-pvc
+
+
+
+1. What happens to the PVC state when a Pod(Pod or a Deployment or a Replicaset) is deleted?
+
+The PVC’s state does not change at all. It stays Bound.
+
+In Kubernetes, the lifecycle phases (Available, Bound, Released) only describe the relationship between the PVC and the PV (the storage), completely ignoring the Pod.
+• Available means a PV is empty and waiting for a PVC to claim it.
+• Bound means the PVC and PV are locked together.
+
+Because the PVC remains Bound, it is permanently holding onto that specific slice of storage and all the data inside it, safely waiting for its next instruction.
+
+
+2. Can we attach that claim to any new pods?
+
+Yes, absolutely. You can attach that exact same PVC to any new Pod you create, provided the new Pod meets two simple conditions:
+
+1. Same Namespace: The new Pod must be created in the exact same Kubernetes namespace as the PVC (since PVCs cannot be shared across namespaces).
+2. Access Mode Constraints: The underlying volume's access mode must allow it.
+
+Here is how the access modes we discussed earlier affect your ability to attach the PVC to a new pod:
+
+• If it is ReadWriteMany (RWX) or ReadOnlyMany (ROX): You don't even have to wait for the old pod to finish deleting. You can attach a brand-new pod to the PVC at any time, even while other pods are actively using it.
+• If it is ReadWriteOnce (RWO): You must wait for the old Pod to be completely terminated so it unmounts the volume. Once the old pod is gone, you can immediately point a completely different, brand-new Pod to that same PVC name. The new pod will spin up, claim the volume, and instantly see all the data left behind by the deleted pod.
+
+spec:
+  containers:
+  - name: web-container
+    volumeMounts:
+    - name: data-storage
+      mountPath: /data
+  volumes:
+  - name: data-storage
+    persistentVolumeClaim:
+      claimName: shared-assets-pvc # <--- It searches for this exact string
+
+you can attach a single PVC to multiple Pods (or a single deployment or a single Replicaset), but it is based on AccessMode defined in PVC/PV
+
+

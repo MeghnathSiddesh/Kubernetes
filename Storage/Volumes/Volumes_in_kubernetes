@@ -78,7 +78,7 @@ volumes:
       volumeID: <vol-id>
       fsType: ext4 #filesystem type
 
-
+you can attach the external storage like EBS volumes are ephemeral volumes to the Pods
 
 
 
